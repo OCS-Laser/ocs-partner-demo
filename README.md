@@ -68,7 +68,7 @@ Solicite à equipe OCS ou configure no painel administrativo de parceiros/cupons
 | --- | --- |
 | Nome público | `Oficina exemplo` |
 | Slug | `parceiro-demo` |
-| Endpoint HTTPS fixo de download | `https://seu-dominio.ngrok-free.app/integrations/ocs/v1/files` |
+| Endpoint fixo de download | `https://seu-dominio.ngrok-free.app/integrations/ocs/v1/files` |
 | URL HTTPS fixa de retorno | `https://seu-dominio.ngrok-free.app/` |
 | Estado | Ativo |
 
