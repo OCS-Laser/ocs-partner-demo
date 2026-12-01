@@ -1,0 +1,115 @@
+import assert from "node:assert/strict"
+import { once } from "node:events"
+import { createHash, createHmac } from "node:crypto"
+import { readFile } from "node:fs/promises"
+import { createServer } from "node:http"
+import { test } from "node:test"
+import { createApp } from "../src/app.js"
+import { items } from "../src/catalog.js"
+import { loadConfig, quotationUrl } from "../src/config.js"
+import { signatureMessage, signEntry } from "../src/signature.js"
+
+export const key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+const token = "demo-download-token-exclusive-to-this-environment-2026"
+const settings = { OCS_BASE_URL: "https://ocs.example", OCS_SIGNING_KEY: key, OCS_DOWNLOAD_TOKEN: token }
+
+async function withServer(config, run) {
+  const events = []
+  const server = createServer(createApp({ config, logger: {
+    info: (line) => events.push(line), error: (line) => events.push(line)
+  } }))
+  server.listen(0, "127.0.0.1")
+  await once(server, "listening")
+  try { await run(`http://127.0.0.1:${server.address().port}`, events) }
+  finally { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)) }
+}
+
+test("HMAC reproduz o vetor OCS, preservando UTF-8, ordem, repetições e ausência de LF final", () => {
+  const values = {
+    v: ["2"], item_id: ["export-9d9acb5e-2b39-42a2-8c2a-ec8325062b09", "export-550e8400-e29b-41d4-a716-446655440000"],
+    coupon_code: ["CORTE10"]
+  }
+  const message = signatureMessage("parceiro-demo", values)
+  assert.equal(message.endsWith("\n"), false)
+  assert.equal(signEntry(key, "parceiro-demo", values), "f89f5b24ebe023ba7014fd66eb24c4bd7fe73d8618fa577459d57950d448b06b")
+  assert.notEqual(signEntry(key, "parceiro-demo", values), createHmac("sha256", Buffer.from(key, "base64url")).update(message).digest("hex"))
+  const config = loadConfig({ ...settings, OCS_ENTRY_VERSION: "v2", OCS_COUPON_CODE: "CORTE10", OCS_EXTERNAL_REFERENCE: "CALCULO-789" })
+  const url = new URL(quotationUrl(config, [items[0], items[1], items[0]]))
+  assert.deepEqual(url.searchParams.getAll("item_id"), [items[0].id, items[1].id, items[0].id])
+  const pairs = [...url.searchParams].filter(([name]) => name !== "sig").map(([name, value]) => `${name}=${value}`).join("&")
+  assert.equal(url.searchParams.get("sig"), createHmac("sha256", key).update(`GET\n${url.pathname}\n${pairs}`).digest("hex"))
+  for (const change of [
+    (u) => u.searchParams.set("item_id", items[1].id),
+    (u) => u.searchParams.delete("coupon_code"),
+    (u) => u.searchParams.set("external_reference", "ALTERADO")
+  ]) {
+    const altered = new URL(url)
+    change(altered)
+    const values = Object.fromEntries(["v", "item_id", "coupon_code", "external_reference"].map((name) => [name, altered.searchParams.getAll(name)]))
+    assert.notEqual(altered.searchParams.get("sig"), signEntry(key, config.slug, values))
+  }
+})
+
+for (const entryVersion of ["v1", "v2"]) for (const downloadVersion of ["v1", "v2"]) {
+  test(`entrada ${entryVersion} / download ${downloadVersion}: seleção, arquivos e isolamento de credenciais`, async () => {
+    const config = loadConfig({ ...settings, OCS_ENTRY_VERSION: entryVersion, OCS_DOWNLOAD_VERSION: downloadVersion })
+    await withServer(config, async (origin, events) => {
+      const catalog = await fetch(origin)
+      assert.ok(catalog.headers.get("content-security-policy").includes(`form-action 'self' ${config.ocsBaseUrl};`))
+      const html = await catalog.text()
+      assert.ok(!html.includes(key) && !html.includes(token))
+      assert.match(html, /name="item_id"/)
+      assert.equal((await fetch(`${origin}/homologacao`)).status, 404)
+      const selection = new URL("/quote", origin)
+      items.forEach((item) => selection.searchParams.append("item_id", item.id))
+      const response = await fetch(selection, { redirect: "manual" })
+      assert.equal(response.status, 302)
+      const target = new URL(response.headers.get("location"))
+      assert.equal(target.origin, config.ocsBaseUrl)
+      assert.equal(target.searchParams.get("v"), entryVersion.slice(1))
+      assert.equal(target.searchParams.has("sig"), entryVersion === "v2")
+      assert.deepEqual(target.searchParams.getAll("item_id"), items.map((item) => item.id))
+      assert.equal((await fetch(`${origin}/quote?item_id=123`)).status, 400)
+      assert.equal((await fetch(`${origin}/quote`)).status, 400)
+      assert.equal((await fetch(`${origin}/quote?item_id=https://evil.example`)).status, 400)
+      for (const item of items) {
+        const path = `${origin}${config.downloadPath}?item_id=${item.id}`
+        if (downloadVersion === "v2") {
+          for (const authorization of ["", `Bearer ${token}-revoked`, "Bearer other-integration-token-that-must-not-be-accepted", "Basic dGVzdA=="]) {
+            const denied = await fetch(path, { headers: { Authorization: authorization } })
+            assert.equal(denied.status, 401)
+            assert.match(denied.headers.get("www-authenticate"), /Bearer/)
+            await denied.text()
+          }
+        }
+        const download = await fetch(path, { headers: downloadVersion === "v2" ? { Authorization: `Bearer ${token}` } : {} })
+        assert.equal(download.status, 200)
+        assert.equal(download.headers.get("content-type"), item.contentType)
+        assert.equal(download.headers.get("content-encoding"), null)
+        const bytes = Buffer.from(await download.arrayBuffer())
+        assert.deepEqual(bytes, await readFile(item.path))
+        if (item.filename.endsWith(".dwg")) {
+          assert.match(bytes.subarray(0, 6).toString(), /^AC10\d{2}$/)
+          assert.equal(createHash("sha1").update(Buffer.from(`blob ${bytes.length}\0`)).update(bytes).digest("hex"), "aacd6aeda3a21b2962624a64111056c1e79a8866")
+        }
+      }
+      const inactive = downloadVersion === "v1" ? "v2" : "v1"
+      assert.equal((await fetch(`${origin}/integrations/ocs/${inactive}/files?item_id=${items[0].id}`)).status, 404)
+      assert.ok(!events.join().includes(token) && !events.join().includes(key))
+    })
+  })
+}
+
+test("configuração V2 exige credenciais válidas e HTTPS; V1 permite HTTP em rede", () => {
+  assert.equal(loadConfig({ OCS_BASE_URL: "http://192.168.1.10:3000" }).ocsBaseUrl, "http://192.168.1.10:3000")
+  for (const env of [
+    { OCS_ENTRY_VERSION: "v3" }, { OCS_DOWNLOAD_VERSION: "2" },
+    { OCS_ENTRY_VERSION: "v2" }, { OCS_DOWNLOAD_VERSION: "v2" },
+    { ...settings, OCS_ENTRY_VERSION: "v2", OCS_BASE_URL: "http://localhost:3000" },
+    { ...settings, OCS_SIGNING_KEY: key + "\n" }, { ...settings, OCS_DOWNLOAD_TOKEN: token + "\n" },
+    { OCS_COUPON_CODE: "CORTE10\n" }, { OCS_PARTNER_SLUG: "demo\n" }
+  ]) assert.throws(() => loadConfig(env), Error)
+  const config = loadConfig(settings)
+  assert.throws(() => quotationUrl(config, []))
+  assert.throws(() => quotationUrl(config, [{ id: items[0].id + "\n" }]))
+})

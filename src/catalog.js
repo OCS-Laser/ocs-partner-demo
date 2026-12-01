@@ -3,10 +3,26 @@
 export const items = [
   {
     id: "EXP-b7d4b3d8-8893-4b98-b781-9c92df12d491",
-    name: "Placa quadrada",
-    description: "Um contorno fechado de 100 × 100 mm, pronto para experimentar a cotação de corte.",
+    name: "Desenho DXF de exemplo",
+    description: "Arquivo de demonstração fornecido com o projeto. Confira as dimensões no seu visualizador CAD.",
     filename: "placa-quadrada.dxf",
     contentType: "application/dxf",
     path: new URL("../files/placa-quadrada.dxf", import.meta.url)
+  },
+  {
+    id: "EXP-44a78dd2-6792-48e3-950f-742b8f74815f",
+    name: "Placa retangular",
+    description: "Contorno fechado de 100 × 50 mm, para testar a seleção de arquivos diferentes.",
+    filename: "placa-retangular.dxf",
+    contentType: "application/dxf",
+    path: new URL("../files/placa-retangular.dxf", import.meta.url)
+  },
+  {
+    id: "EXP-9d9acb5e-2b39-42a2-8c2a-ec8325062b09",
+    name: "Amostra DWG",
+    description: "Arquivo DWG real do conjunto de testes LibreDWG, usado para validar o transporte deste formato.",
+    filename: "amostra.dwg",
+    contentType: "application/dwg",
+    path: new URL("../files/amostra.dwg", import.meta.url)
   }
 ]

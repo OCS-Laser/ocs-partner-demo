@@ -1,6 +1,14 @@
+import { signEntry } from "./signature.js"
+
+const optionalReference = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
+export const validItemReference = (value) => typeof value === "string" && value.trim() === value && (
+  /^(?:[A-Za-z][A-Za-z0-9_-]{0,31}-)?[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value) ||
+  (/^[A-Za-z0-9_-]{22,128}$/.test(value) && /[A-Za-z]/.test(value) && new Set(value).size >= 8)
+)
+
 export function loadConfig(env = process.env) {
   const port = env.PORT ?? "3001"
-  if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+  if (String(port).trim() !== String(port) || !/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
     throw new Error("PORT deve ser um número inteiro entre 1 e 65535.")
   }
 
@@ -10,21 +18,38 @@ export function loadConfig(env = process.env) {
   } catch {
     throw new Error("OCS_BASE_URL deve ser uma URL válida.")
   }
-  const localHttp = baseUrl.protocol === "http:" &&
-    ["localhost", "127.0.0.1", "[::1]"].includes(baseUrl.hostname)
-  if ((!localHttp && baseUrl.protocol !== "https:") || baseUrl.username || baseUrl.password ||
+  const version = (key) => {
+    const value = env[key] || "v1"
+    if (!["v1", "v2"].includes(value)) throw new Error(`${key} deve ser v1 ou v2.`)
+    return value
+  }
+  const entryVersion = version("OCS_ENTRY_VERSION")
+  const downloadVersion = version("OCS_DOWNLOAD_VERSION")
+  if (!["http:", "https:"].includes(baseUrl.protocol) || baseUrl.username || baseUrl.password ||
       baseUrl.pathname !== "/" || baseUrl.search || baseUrl.hash) {
-    throw new Error("OCS_BASE_URL deve usar HTTPS (ou HTTP local), sem caminho, credenciais, query ou fragmento.")
+    throw new Error("OCS_BASE_URL deve usar HTTP ou HTTPS, sem caminho, credenciais, query ou fragmento.")
+  }
+  if (entryVersion === "v2" && baseUrl.protocol !== "https:") {
+    throw new Error("A entrada V2 exige OCS_BASE_URL com HTTPS, inclusive em homologação.")
+  }
+  const signingKey = env.OCS_SIGNING_KEY || ""
+  if ((entryVersion === "v2" || signingKey) && (signingKey.length !== 43 || !/^[A-Za-z0-9_-]{43}$/.test(signingKey))) {
+    throw new Error("OCS_SIGNING_KEY deve ser o texto de 43 caracteres fornecido pela OCS para entrada V2.")
+  }
+  const downloadToken = env.OCS_DOWNLOAD_TOKEN || ""
+  if ((downloadVersion === "v2" || downloadToken) && (downloadToken.trim() !== downloadToken ||
+      !/^[A-Za-z0-9\-._~+/]{32,2048}=*$/.test(downloadToken))) {
+    throw new Error("OCS_DOWNLOAD_TOKEN deve ser um token Bearer de alta entropia, com ao menos 32 caracteres, sem espaços.")
   }
 
   const slug = env.OCS_PARTNER_SLUG || "parceiro-demo"
-  if (slug.length > 64 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+  if (slug.trim() !== slug || slug.length > 64 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
     throw new Error("OCS_PARTNER_SLUG deve conter letras minúsculas, números e hífens entre palavras, até 64 caracteres.")
   }
 
   const optional = (key) => {
     const value = env[key] || ""
-    if (value && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value)) {
+    if (value && (value.trim() !== value || !optionalReference.test(value))) {
       throw new Error(`${key} deve ter de 1 a 128 caracteres: letras ASCII, números, hífen ou sublinhado; comece com letra ou número.`)
     }
     return value
@@ -34,16 +59,31 @@ export function loadConfig(env = process.env) {
     port: Number(port),
     ocsBaseUrl: baseUrl.origin,
     slug,
+    entryVersion,
+    downloadVersion,
+    downloadPath: `/integrations/ocs/${downloadVersion}/files`,
+    signingKey,
+    downloadToken,
+    scenariosEnabled: env.DEMO_ENABLE_SCENARIOS === "true",
     couponCode: optional("OCS_COUPON_CODE"),
     externalReference: optional("OCS_EXTERNAL_REFERENCE")
   }
 }
 
-export function quotationUrl(config, items) {
+export function quotationUrl(config, items, options = {}) {
+  if (!Array.isArray(items) || !items.length || items.some((item) => !validItemReference(item.id))) {
+    throw new Error("Selecione referências válidas de arquivos autorizados.")
+  }
+  const values = { v: [config.entryVersion === "v2" ? "2" : "1"], item_id: items.map((item) => item.id) }
+  for (const name of ["coupon_code", "external_reference"]) {
+    const value = options[name] ?? (name === "coupon_code" ? config.couponCode : config.externalReference)
+    if (value && (value.trim() !== value || !optionalReference.test(value))) throw new Error(`Referência opcional inválida: ${name}.`)
+    if (value) values[name] = [value]
+  }
   const url = new URL(`/p/${config.slug}/import`, config.ocsBaseUrl)
-  url.searchParams.set("v", "1")
-  for (const item of items) url.searchParams.append("item_id", item.id)
-  if (config.couponCode) url.searchParams.set("coupon_code", config.couponCode)
-  if (config.externalReference) url.searchParams.set("external_reference", config.externalReference)
+  for (const [name, entries] of Object.entries(values)) {
+    for (const value of entries) url.searchParams.append(name, value)
+  }
+  if (config.entryVersion === "v2") url.searchParams.set("sig", signEntry(config.signingKey, config.slug, values))
   return url.href
 }

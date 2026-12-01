@@ -2,7 +2,7 @@
   "name": "ocs-partner-demo",
   "version": "1.0.0",
   "private": true,
-  "description": "Parceiro de exemplo para integração de arquivos DXF com a OCS Laser",
+  "description": "Integração OCS V1/V2 com DXF/DWG, HMAC, Bearer e cenários de homologação",
   "type": "module",
   "engines": { "node": ">=22.9.0" },
   "scripts": {

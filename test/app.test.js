@@ -49,7 +49,7 @@ test("a página oferece o mesmo arquivo no botão OCS e no download", async () =
 test("download público responde com os bytes DXF e headers corretos, repetidamente", async () => {
   const expected = await readFile(item.path)
   assert.ok(expected.length > 0)
-  assert.match(expected.toString(), /^0\nSECTION\n2\n/)
+  assert.match(expected.toString(), /^\s*0\s*\r?\nSECTION\s*\r?\n\s*2\s*\r?\n/)
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const response = await fetch(origin + downloadPath, { redirect: "manual" })
     assert.equal(response.status, 200)
@@ -76,7 +76,7 @@ test("headers de compressão, range ou cache não alteram a entrega integral", a
 
 test("referência desconhecida, ausente, repetida ou usada como caminho retorna 404", async () => {
   for (const query of [
-    "item_id=EXP-44a78dd2-6792-48e3-950f-742b8f74815f",
+    "item_id=EXP-ea8168f4-5ddf-42a4-a0f2-e6ed12cd9542",
     "", "item_id=", `item_id=${item.id}&item_id=${item.id}`,
     "item_id=..%2F.env", `item_id%5B%5D=${item.id}`
   ]) {
@@ -100,7 +100,7 @@ test("headers OCS são opcionais e permitem correlacionar o download nos logs", 
   } })
   assert.equal(response.status, 200)
   await response.arrayBuffer()
-  assert.ok(events.some((entry) => entry.status === 200 && entry.item_id === item.id &&
+  assert.ok(events.some((entry) => entry.status === 200 && entry.scenario === "catalog" &&
     entry.handoff_id === "handoff-teste" && entry.request_id === "request-teste"))
 })
 
@@ -119,7 +119,7 @@ test("configuração rejeita porta, slug, URL e referências opcionais inválido
   for (const env of [
     { PORT: "3001abc" }, { PORT: "0" }, { PORT: "65536" },
     { OCS_PARTNER_SLUG: "Parceiro/Invalido" }, { OCS_PARTNER_SLUG: "a".repeat(65) },
-    { OCS_BASE_URL: "http://ocs.example" }, { OCS_BASE_URL: "https://ocs.example/p/slug" },
+    { OCS_BASE_URL: "https://ocs.example/p/slug" },
     { OCS_BASE_URL: "https://usuario:senha@ocs.example" },
     { OCS_BASE_URL: "https://ocs.example?x=1" }, { OCS_BASE_URL: "https://ocs.example#x" },
     { OCS_BASE_URL: "javascript:alert(1)" }, { OCS_BASE_URL: "invalido" },

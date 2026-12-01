@@ -56,3 +56,17 @@ footer a:hover { text-decoration: underline; }
   .steps { grid-template-columns: 1fr; gap: 22px; padding: 30px 0; }
   footer { flex-direction: column; gap: 10px; }
 }
+
+button, input { font: inherit; }
+button { border: 0; cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+.selection { display: flex; gap: 10px; align-items: center; margin: 24px 0; }
+.selection input { width: 20px; height: 20px; accent-color: var(--accent); }
+.selection-actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 24px 0; }
+.selection-actions .button-secondary { margin-top: 0; }
+.homologation-note { padding: 24px; border: 1px solid #dedfd7; border-radius: 8px; margin: 24px 0; }
+.scenario-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 16px; list-style: none; padding: 0; }
+.scenario-card { display: flex; flex-direction: column; padding: 24px; background: white; border: 1px solid #dedfd7; border-radius: 8px; }
+.scenario-card h3 { margin-top: 0; }
+.scenario-card p { flex: 1; color: var(--muted); }
+code { overflow-wrap: anywhere; }
