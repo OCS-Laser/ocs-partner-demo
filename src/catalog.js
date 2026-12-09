@@ -6,6 +6,7 @@ export const items = [
     name: "Desenho DXF de exemplo",
     description: "Arquivo de demonstração fornecido com o projeto. Confira as dimensões no seu visualizador CAD.",
     filename: "placa-quadrada.dxf",
+    prefill: { material: "chapa-de-aco-de-baixo-carbono", thickness_system: "MSG", thickness_value: "#16", quantity: 4 },
     contentType: "application/dxf",
     path: new URL("../files/placa-quadrada.dxf", import.meta.url)
   },
@@ -14,6 +15,7 @@ export const items = [
     name: "Placa retangular",
     description: "Contorno fechado de 100 × 50 mm, para testar a seleção de arquivos diferentes.",
     filename: "placa-retangular.dxf",
+    prefill: { material: "chapa-inox-aisi-304-fosco", thickness_system: "MM", thickness_value: "2,00", quantity: 2 },
     contentType: "application/dxf",
     path: new URL("../files/placa-retangular.dxf", import.meta.url)
   },
@@ -22,6 +24,7 @@ export const items = [
     name: "Amostra DWG",
     description: "Arquivo DWG real do conjunto de testes LibreDWG, usado para validar o transporte deste formato.",
     filename: "amostra.dwg",
+    prefill: { quantity: 1 },
     contentType: "application/dwg",
     path: new URL("../files/amostra.dwg", import.meta.url)
   }
