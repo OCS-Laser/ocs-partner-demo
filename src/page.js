@@ -1,5 +1,5 @@
-import { quotationUrl } from "./config.js"
-import { entryScenarios, fileScenarios, scenarioUrl } from "./scenarios.js"
+import { quotationUrl, usesPrefill } from "./config.js"
+import { scenariosFor, scenarioUrl, signatureScenarios } from "./scenarios.js"
 
 const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (character) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -45,7 +45,9 @@ export function renderPage(config, items) {
             <label class="selection"><input type="checkbox" name="item_id" value="${escapeHtml(item.id)}"> Incluir na seleção</label>
             <a class="button button-primary" href="${escapeHtml(quotationUrl(config, [item]))}">Cotar na OCS <span aria-hidden="true">↗</span></a>
             <a class="button button-secondary" href="${config.downloadVersion === "v1" ? `${config.downloadPath}?item_id=${encodeURIComponent(item.id)}` : `/samples/${encodeURIComponent(item.id)}`}" download>Baixar amostra ${escapeHtml(item.filename.split(".").pop().toUpperCase())} <span aria-hidden="true">↓</span></a>
-            <p class="button-note">Na OCS, escolha material, espessura e quantidade.</p>
+            <p class="button-note">${usesPrefill(config)
+              ? "A OCS aplica os dados disponíveis para esta peça. Revise ou complete a configuração antes de continuar."
+              : "Na OCS, escolha material, espessura e quantidade."}</p>
           </div>
         </article>`).join("\n")}
       </section>
@@ -64,23 +66,38 @@ export function renderPage(config, items) {
 }
 
 export function renderScenarios(config, items) {
+  const prefillContract = config.contractProfile === "prefill"
+  const scenarios = scenariosFor(config)
   const renderCase = (scenario) => {
-    const v2Only = ["missing-signature", "tampered-item", "tampered-option", "removed-option", "added-option", "foreign-signature"].includes(scenario.key)
-    const action = v2Only && config.entryVersion !== "v2" ? '<span>Disponível com entrada V2</span>'
-      : `<a class="button button-secondary" data-scenario="${escapeHtml(scenario.key)}" href="${escapeHtml(scenarioUrl(config, scenario.key, items))}">Executar cenário ↗</a>`
-    return `<li class="scenario-card"><h3>${escapeHtml(scenario.title)}</h3><p>${escapeHtml(scenario.expected)}</p>${action}</li>`
+    const heading = `<h3>${escapeHtml(scenario.title)}</h3><p>${escapeHtml(scenario.expected)}</p>`
+    if (signatureScenarios.includes(scenario.key) && config.entryVersion !== "v2") {
+      return `<li class="scenario-card">${heading}<span>Disponível com entrada V2 autenticada</span></li>`
+    }
+    const url = scenarioUrl(config, scenario.key, items)
+    const preview = prefillContract
+      ? `<details><summary>Dados enviados</summary><pre class="query-preview">${escapeHtml(
+        [...new URL(url).searchParams].map(([name, value]) => `${name}: ${value}`).join("\n")
+      )}</pre></details>` : ""
+    return `<li class="scenario-card">${heading}${preview}
+      <a class="button button-secondary" data-scenario="${escapeHtml(scenario.key)}" href="${escapeHtml(url)}">Executar cenário ↗</a></li>`
   }
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex, nofollow"><title>Homologação · Parceiro OCS</title><link rel="stylesheet" href="/styles.css"></head>
     <body><header class="site-header"><a href="/">← Voltar ao catálogo</a><span class="demo-label">Homologação</span></header><main>
-    <section class="intro"><h1>Cenários da integração</h1><p>Entrada <strong>${escapeHtml(config.entryVersion.toUpperCase())}</strong> · Download <strong>${escapeHtml(config.downloadVersion.toUpperCase())}</strong></p>
+    <section class="intro"><h1>Cenários da integração</h1><p>${prefillContract ? "Perfil de pré-preenchimento" : "Perfil autenticado"} · Entrada <strong>${escapeHtml(config.entryVersion.toUpperCase())}</strong> · Download <strong>${escapeHtml(config.downloadVersion.toUpperCase())}</strong></p>
     <p>Ambiente OCS: ${escapeHtml(config.ocsBaseUrl)} · Integração: ${escapeHtml(config.slug)}</p>
-    <p>Cadastre o endpoint HTTPS público com o caminho <code>${escapeHtml(config.downloadPath)}</code>. Configure o retorno para a raiz deste demo.</p>
-    <p>As versões devem coincidir com o cadastro salvo na OCS. Alterá-las aqui não altera a integração na OCS.</p></section>
-    <section><h2>Entrada e seleção</h2><ul class="scenario-grid">${entryScenarios.map(renderCase).join("")}</ul></section>
-    <section><h2>Entrega dos arquivos</h2><p>Os casos 401/403 são intencionais e não prometem recuperação por uma nova tentativa. As falhas temporárias são isoladas por X-OCS-Handoff-Id; sem ele, reinicie o demo para repetir o primeiro erro.</p>
-    <ul class="scenario-grid">${fileScenarios.map(renderCase).join("")}</ul></section>
+    <p>Cadastre um endpoint ${config.downloadVersion === "v2" ? "HTTPS " : ""}alcançável pela OCS com o caminho <code>${escapeHtml(config.downloadPath)}</code>. Configure o retorno para a raiz deste demo.</p>
+    <p>${prefillContract
+      ? "Use um ambiente OCS que aceite o contrato de pré-preenchimento. Confira os slugs e as espessuras ativas no guia da OCS antes de testar."
+      : "As versões devem coincidir com o cadastro salvo na OCS. Alterá-las aqui não altera a integração na OCS."}</p></section>
+    ${scenarios.prefill.length ? `<section><h2>Pré-preenchimento</h2>
+      <p>Uma opção inválida deixa um campo pendente; um arquivo indisponível pode deixar um item inteiro de fora.</p>
+      <ul class="scenario-grid">${scenarios.prefill.map(renderCase).join("")}</ul></section>` : ""}
+    <section><h2>Entrada e seleção</h2><ul class="scenario-grid">${scenarios.entry.map(renderCase).join("")}</ul></section>
+    <section><h2>Entrega dos arquivos</h2><p>${prefillContract ? "" : "Os casos 401/403 são intencionais e não prometem recuperação por uma nova tentativa. "}
+      As falhas temporárias são isoladas por X-OCS-Handoff-Id; sem ele, reinicie o demo para repetir o primeiro erro.</p>
+    <ul class="scenario-grid">${scenarios.files.map(renderCase).join("")}</ul></section>
     <section class="homologation-note"><h2>Verificações no ambiente OCS</h2><p>Teste integração desativada e limite de entradas no OCS. Durante uma importação, feche a página de acompanhamento e retorne no mesmo navegador para testar presença e retomada.</p>
-    <p>Para credenciais ausentes, revogadas ou de outra integração, use uma segunda configuração OCS com o mesmo endpoint e o token de teste divergente. Siga o roteiro de rotação no README; não coloque segredos na URL nem no navegador.</p></section>
+    ${prefillContract ? "" : "<p>Para testar credenciais no ambiente OCS, siga o roteiro de rotação no README; não coloque segredos na URL nem no navegador.</p>"}</section>
     </main><footer><a href="https://github.com/OCS-Laser/ocs-partner-demo#roteiro-de-homologação">Roteiro completo e matriz de cobertura</a></footer></body></html>`
 }

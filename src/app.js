@@ -11,6 +11,28 @@ import { quotationUrl } from "./config.js"
 const tokenMatches = (received, expected) => timingSafeEqual(
   createHash("sha256").update(received).digest(), createHash("sha256").update(expected).digest())
 
+function sendSlowSample(bytes, sample, res) {
+  res.attachment(sample.filename).type(sample.contentType)
+  res.set("Content-Length", String(bytes.length))
+  const partSize = Math.ceil(bytes.length / 16)
+  let offset = 0
+  const sendPart = () => {
+    const end = Math.min(offset + partSize, bytes.length)
+    if (end === bytes.length) {
+      clearInterval(timer)
+      res.end(bytes.subarray(offset))
+    } else {
+      res.write(bytes.subarray(offset, end))
+      offset = end
+    }
+  }
+  // Arrives within the OCS read timeout, but lasts longer than its presence window.
+  const timer = setInterval(sendPart, 3000)
+  timer.unref()
+  res.once("close", () => clearInterval(timer))
+  sendPart()
+}
+
 export function createApp({ config, logger = console }) {
   const app = express()
   const attempts = new Map()
@@ -35,7 +57,7 @@ export function createApp({ config, logger = console }) {
     if (!Array.isArray(ids) || !ids.length || ids.some((id) => !items.some((item) => item.id === id))) {
       return res.status(400).type("text").send("Selecione arquivos disponíveis no catálogo.")
     }
-    // Authorize the catalog selection before signing. No arbitrary export or redirect target.
+    // Resolve only catalog items before generating the link, regardless of the profile.
     res.redirect(302, quotationUrl(config, ids.map((id) => items.find((item) => item.id === id))))
   })
   app.get("/styles.css", (_req, res, next) => {
@@ -99,6 +121,7 @@ export function createApp({ config, logger = console }) {
       if (code === "redirect") return res.redirect(302, `/samples/${items[0].id}`)
       const sample = code === "octet-dwg" ? items[2] : items[0]
       let bytes = await readFile(sample.path)
+      if (code === "slow-dxf") return sendSlowSample(bytes, sample, res)
       res.attachment(code === "wrong-extension" ? "incompativel.dwg" : sample.filename)
       res.type(code.startsWith("octet-") ? "application/octet-stream" : sample.contentType)
       if (code === "empty") bytes = Buffer.alloc(0)

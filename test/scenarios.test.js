@@ -1,12 +1,13 @@
 import assert from "node:assert/strict"
 import { once } from "node:events"
 import { createHash } from "node:crypto"
+import { readFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { test } from "node:test"
 import { createApp } from "../src/app.js"
 import { items } from "../src/catalog.js"
 import { loadConfig } from "../src/config.js"
-import { fileScenarios, entryScenarios, scenarioUrl } from "../src/scenarios.js"
+import { fileScenarios, scenariosFor, scenarioUrl } from "../src/scenarios.js"
 import { signEntry } from "../src/signature.js"
 
 const key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
@@ -49,7 +50,9 @@ for (const downloadVersion of ["v1", "v2"]) {
       assert.equal(page.status, 200)
       const html = await page.text()
       assert.ok(!html.includes(key) && !html.includes(token))
-      for (const scenario of [...entryScenarios, ...fileScenarios]) assert.ok(html.includes(`data-scenario="${scenario.key}"`), scenario.key)
+      for (const scenario of Object.values(scenariosFor(config)).flat()) {
+        assert.ok(html.includes(`data-scenario="${scenario.key}"`), scenario.key)
+      }
       for (const [name, status] of [["missing", 404], ["unauthorized", 401], ["forbidden", 403], ["unavailable", 503], ["redirect", 302]]) {
         const response = await request(name)
         assert.equal(response.status, status, name)
@@ -89,3 +92,62 @@ for (const downloadVersion of ["v1", "v2"]) {
     } finally { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)) }
   })
 }
+
+test("o perfil prefill demonstra campos pendentes e arquivos omitidos com dados distintos e sem cenários autenticados", () => {
+  const config = loadConfig({ OCS_CONTRACT_PROFILE: "prefill", OCS_ENTRY_VERSION: "v2" })
+  const v1 = loadConfig({ OCS_CONTRACT_PROFILE: "prefill", OCS_ENTRY_VERSION: "v1" })
+  const queryFor = (scenario, profile = config) => new URL(scenarioUrl(profile, scenario, items)).searchParams
+  const full = queryFor("prefill-full")
+  assert.deepEqual([0, 1, 2].map((i) => full.get(`items[${i}][thickness_system]`)), ["MSG", "POL", "MM"])
+  assert.deepEqual([0, 1, 2].map((i) => full.get(`items[${i}][thickness_value]`)), ["#16", '1/4"', "2,00"])
+  assert.equal(full.get("items[0][item_id]"), full.get("items[1][item_id]"))
+  const identical = queryFor("prefill-identical")
+  for (const field of ["item_id", "material", "thickness_system", "thickness_value", "quantity"]) {
+    assert.equal(identical.get(`items[0][${field}]`), identical.get(`items[1][${field}]`))
+  }
+  assert.equal(queryFor("prefill-missing-thickness").has("items[0][thickness_value]"), false)
+  assert.equal(queryFor("prefill-unavailable-thickness").get("items[0][thickness_value]"), "#30")
+  assert.equal(queryFor("prefill-quantity-only").get("items[0][quantity]"), "4")
+  assert.equal(queryFor("prefill-invalid-quantity").get("items[0][quantity]"), "0")
+  assert.equal(queryFor("prefill-missing-reference").has("items[1][item_id]"), false)
+  assert.equal(queryFor("prefill-missing-reference").get("items[1][quantity]"), "2")
+  assert.equal(queryFor("invalid-reference").get("items[1][item_id]"), "123")
+  assert.deepEqual(queryFor("invalid-reference", v1).getAll("item_id"), [items[0].id, "123"])
+  assert.deepEqual(queryFor("duplicate", v1).getAll("item_id"), [items[0].id, items[1].id, items[0].id])
+  const missing = fileScenarios.find(({ key }) => key === "missing").id
+  assert.equal(queryFor("partial").get("items[1][item_id]"), missing)
+  assert.equal(queryFor("missing").get("items[0][item_id]"), missing)
+  assert.equal(scenariosFor(v1).prefill.length, 0)
+  assert.throws(() => scenarioUrl(config, "missing-signature", items))
+})
+
+test("a página prefill mostra os dados enviados e o download lento começa com o DXF original", async () => {
+  const config = loadConfig({ OCS_CONTRACT_PROFILE: "prefill", OCS_ENTRY_VERSION: "v2", DEMO_ENABLE_SCENARIOS: "true" })
+  const server = createServer(createApp({ config, logger: { info() {}, error() {} } }))
+  server.listen(0, "127.0.0.1")
+  await once(server, "listening")
+  const origin = `http://127.0.0.1:${server.address().port}`
+  try {
+    const html = await (await fetch(`${origin}/homologacao`)).text()
+    assert.match(html, /Perfil de pré-preenchimento/)
+    assert.match(html, /Dados enviados/)
+    assert.match(html, /items\[0\]\[thickness_value\]: #16/)
+    assert.match(html, /data-scenario="resume"/)
+    assert.doesNotMatch(html, /data-scenario="(?:missing-signature|unauthorized)"/)
+
+    const ref = new URL(scenarioUrl(config, "resume", items)).searchParams.get("items[1][item_id]")
+    const response = await fetch(`${origin}${config.downloadPath}?item_id=${ref}`, { signal: AbortSignal.timeout(4500) })
+    assert.equal(response.status, 200)
+    const expected = await readFile(items[0].path)
+    assert.equal(response.headers.get("content-length"), String(expected.length))
+    const reader = response.body.getReader()
+    const { value, done } = await reader.read()
+    assert.equal(done, false)
+    assert.ok(value.length < expected.length)
+    assert.deepEqual(Buffer.from(value), expected.subarray(0, value.length))
+    await reader.cancel()
+  } finally {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
