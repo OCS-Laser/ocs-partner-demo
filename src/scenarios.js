@@ -33,19 +33,15 @@ export const entryScenarios = [
   ["partial", "Arquivo disponível e indisponível", "Acompanhe a falha no segundo arquivo e o retorno ao parceiro."],
   ["wrong-version", "Versão divergente", "400 na entrada; não deve criar importação."],
   ["invalid-reference", "Referência inválida", "A posição inválida é omitida da cotação."],
-  ["unknown-field", "Campo desconhecido", "Entrada V2 rejeita com 400; V1 mantém seu contrato atual."],
+  ["unknown-field", "Campo desconhecido", "Entrada V2 rejeita com 400."],
   ["bad-encoding", "Codificação inválida", "400 para escape percentual inválido."],
   ["missing-signature", "Assinatura ausente", "Entrada V2 rejeita com 400."],
-  ["tampered-item", "Item alterado após assinar", "Entrada V2 rejeita com 400."],
   ["tampered-option", "Opcional alterado após assinar", "Entrada V2 rejeita com 400."],
   ["added-option", "Opcional incluído após assinar", "Entrada V2 rejeita com 400."],
   ["foreign-signature", "Chave de outra integração", "Entrada V2 rejeita com 400."]
 ].map(([key, title, expected]) => ({ key, title, expected }))
 
-export const signatureScenarios = [
-  "missing-signature", "tampered-item", "tampered-option", "added-option", "foreign-signature"
-]
-const authenticatedOnly = [...signatureScenarios, "wrong-version", "unknown-field", "bad-encoding"]
+const v2Only = ["missing-signature", "tampered-option", "added-option", "foreign-signature", "unknown-field"]
 const prefillExpected = {
   duplicate: "A OCS abre a cotação com três itens na ordem enviada, incluindo o primeiro arquivo duas vezes.",
   partial: "A OCS lista o arquivo ausente e oferece seguir com a cotação parcial ou voltar ao parceiro.",
@@ -83,23 +79,19 @@ export const prefillScenarios = [
 
 const resumeScenario = {
   key: "resume", title: "Pausa e retomada",
-  expected: "Depois de receber o primeiro arquivo, feche o acompanhamento por cerca de 35 segundos. Reabra o mesmo endereço no mesmo navegador; confira que o primeiro arquivo não é baixado novamente."
+  expected: "O segundo arquivo é enviado lentamente. Enquanto ele é recebido, feche o acompanhamento por cerca de 35 segundos e reabra o mesmo endereço no mesmo navegador. Confira que o primeiro arquivo não é baixado novamente."
 }
 
 export function scenariosFor(config) {
-  if (config.contractProfile !== "prefill") {
-    return { entry: entryScenarios, prefill: [], files: fileScenarios.filter(({ key }) => key !== "slow-dxf") }
-  }
+  const prefillProfile = config.contractProfile === "prefill"
+  const entry = entryScenarios.filter(({ key }) => config.entryVersion === "v2" || !v2Only.includes(key))
   return {
-    entry: [
-      ...entryScenarios.filter(({ key }) => !authenticatedOnly.includes(key)).map((scenario) => ({
-        ...scenario, expected: prefillExpected[scenario.key] ?? scenario.expected
-      })),
-      resumeScenario
-    ],
+    entry: [...entry.map((scenario) => prefillProfile
+      ? { ...scenario, expected: prefillExpected[scenario.key] ?? scenario.expected }
+      : scenario), resumeScenario],
     prefill: usesPrefill(config) ? prefillScenarios : [],
     files: fileScenarios.filter(({ key }) => key !== "slow-dxf" &&
-      (config.downloadVersion === "v2" || !["unauthorized", "forbidden"].includes(key)))
+      (!prefillProfile || config.downloadVersion === "v2" || !["unauthorized", "forbidden"].includes(key)))
   }
 }
 
@@ -137,7 +129,6 @@ export function scenarioUrl(config, key, items) {
   }
   if (key === "unknown-field") url.searchParams.set("campo_desconhecido", "teste")
   if (key === "missing-signature") url.searchParams.delete("sig")
-  if (key === "tampered-item") url.searchParams.set("item_id", second.id)
   if (key === "tampered-option") url.searchParams.set("external_reference", "ALTERADO-789")
   if (key === "added-option") url.searchParams.set("external_reference", "NOVO-789")
   return url.href + (key === "bad-encoding" ? "&external_reference=%GG" : "")

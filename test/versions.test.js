@@ -46,6 +46,27 @@ test("HMAC reproduz o vetor OCS, com campos por posição e sem LF final", () =>
   assert.equal(url.searchParams.get("sig"), signEntry(key, config.slug, received))
 })
 
+test("a assinatura V2 distingue cada valor e a posição dos campos agrupados", () => {
+  const slug = "parceiro-demo"
+  const fields = {
+    item_id: [items[0].id, items[1].id],
+    material: ["aco-carbono", "inox"],
+    thickness_system: ["MSG", "MM"],
+    thickness_value: ["#16", "2,00"],
+    quantity: ["2", "4"]
+  }
+  const base = { v: ["2"], ...Object.fromEntries(Object.entries(fields).map(([name, [value]]) =>
+    [`items[0][${name}]`, [value]])) }
+  const original = signEntry(key, slug, base)
+  for (const [name, [, alternative]] of Object.entries(fields)) {
+    const values = { ...base, [`items[0][${name}]`]: [alternative] }
+    assert.notEqual(signEntry(key, slug, values), original, name)
+  }
+  const differentPosition = { v: ["2"], ...Object.fromEntries(Object.entries(fields).map(([name, [value]]) =>
+    [`items[1][${name}]`, [value]])) }
+  assert.notEqual(signEntry(key, slug, differentPosition), original)
+})
+
 const versions = ["v1", "v2"]
 const profiles = ["authenticated", "prefill"]
 const modes = profiles.flatMap((profile) =>

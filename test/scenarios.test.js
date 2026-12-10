@@ -25,7 +25,7 @@ test("links de homologação preservam assinaturas válidas e adulteram os casos
   }
   const duplicate = new URL(scenarioUrl(config, "duplicate", items)).searchParams
   assert.equal(duplicate.get("items[0][item_id]"), duplicate.get("items[2][item_id]"))
-  for (const name of ["missing-signature", "tampered-item", "tampered-option", "added-option", "foreign-signature"]) {
+  for (const name of ["missing-signature", "tampered-option", "added-option", "foreign-signature"]) {
     assert.equal(matchesSignature(config, new URL(scenarioUrl(config, name, items))), false, name)
   }
   assert.equal(new URL(scenarioUrl(config, "wrong-version", items)).searchParams.get("v"), "1")
@@ -94,7 +94,7 @@ for (const downloadVersion of ["v1", "v2"]) {
   })
 }
 
-test("o perfil prefill demonstra campos pendentes e arquivos omitidos com dados distintos e sem cenários autenticados", () => {
+test("o perfil prefill demonstra campos pendentes e arquivos omitidos com dados distintos", () => {
   const config = loadConfig({ OCS_BASE_URL: "https://ocs.example", OCS_SIGNING_KEY: key, OCS_CONTRACT_PROFILE: "prefill", OCS_ENTRY_VERSION: "v2" })
   const v1 = loadConfig({ OCS_CONTRACT_PROFILE: "prefill", OCS_ENTRY_VERSION: "v1" })
   const queryFor = (scenario, profile = config) => new URL(scenarioUrl(profile, scenario, items)).searchParams
@@ -127,7 +127,26 @@ test("o perfil prefill demonstra campos pendentes e arquivos omitidos com dados 
     assert.equal(scenariosFor(config).files.some(({ key }) => key === name), false)
     assert.equal(scenariosFor(bearer).files.some(({ key }) => key === name), true)
   }
-  assert.throws(() => scenarioUrl(config, "missing-signature", items))
+})
+
+test("cenários de assinatura dependem da versão de entrada, e retomada está disponível nos dois perfis", () => {
+  const slow = fileScenarios.find(({ key }) => key === "slow-dxf").id
+  for (const profile of ["authenticated", "prefill"]) {
+    const v1 = loadConfig({ OCS_CONTRACT_PROFILE: profile })
+    const v2 = loadConfig({
+      OCS_CONTRACT_PROFILE: profile, OCS_ENTRY_VERSION: "v2", OCS_BASE_URL: "https://ocs.example", OCS_SIGNING_KEY: key
+    })
+    for (const scenario of ["missing-signature", "foreign-signature", "tampered-option", "added-option"]) {
+      assert.equal(scenariosFor(v1).entry.some(({ key }) => key === scenario), false)
+      assert.equal(scenariosFor(v2).entry.some(({ key }) => key === scenario), true)
+    }
+    const resumeV1 = new URL(scenarioUrl(v1, "resume", items))
+    const resumeV2 = new URL(scenarioUrl(v2, "resume", items))
+    assert.deepEqual(resumeV1.searchParams.getAll("item_id"), [items[0].id, slow])
+    assert.equal(resumeV2.searchParams.get("items[0][item_id]"), items[0].id)
+    assert.equal(resumeV2.searchParams.get("items[1][item_id]"), slow)
+    assert.ok(matchesSignature(v2, resumeV2))
+  }
 })
 
 test("a página prefill mostra os dados enviados e o download lento começa com o DXF original", async () => {
@@ -142,7 +161,8 @@ test("a página prefill mostra os dados enviados e o download lento começa com 
     assert.match(html, /Dados enviados/)
     assert.match(html, /items\[0\]\[thickness_value\]: #16/)
     assert.match(html, /data-scenario="resume"/)
-    assert.doesNotMatch(html, /data-scenario="(?:missing-signature|unauthorized)"/)
+    assert.match(html, /data-scenario="missing-signature"/)
+    assert.doesNotMatch(html, /data-scenario="unauthorized"/)
 
     const ref = new URL(scenarioUrl(config, "resume", items)).searchParams.get("items[1][item_id]")
     const response = await fetch(`${origin}${config.downloadPath}?item_id=${ref}`, { signal: AbortSignal.timeout(4500) })

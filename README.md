@@ -203,18 +203,18 @@ Abra **Dados enviados** para inspecionar os parâmetros de um cenário. Use **Ex
 | Um arquivo válido e outro indisponível ou inválido (V1 e V2) | A OCS lista a posição omitida e oferece **Seguir com o orçamento parcial** ou **Voltar ao parceiro**. Em V2, teste também **Referência não informada**. |
 | Arquivo inexistente (V1 e V2) | Nenhum arquivo é recebido. A OCS informa a falha e oferece o retorno. |
 | Limite temporário ou falha temporária (V1 e V2) | No mesmo handoff, o log do demo mostra `429` ou `503`, seguido de `200`. |
-| Pausa e retomada (V1 e V2) | Use o cenário de transferência lenta. Depois de receber o primeiro arquivo, guarde o endereço do acompanhamento, feche a aba por cerca de 35 segundos e reabra o mesmo endereço no mesmo navegador. O primeiro arquivo não deve ser baixado novamente. |
+| Pausa e retomada (V1 e V2) | Abra **Pausa e retomada** em **Entrada e seleção**. Quando o primeiro arquivo já tiver chegado e o segundo estiver em transferência lenta, guarde o endereço do acompanhamento, feche a aba por cerca de 35 segundos e reabra o mesmo endereço no mesmo navegador. O primeiro arquivo não deve ser baixado novamente. |
 
 **Campo pendente não é arquivo omitido.** Se o arquivo chega, um atributo inválido não impede a entrada da peça. Se o arquivo não chega, aquela posição fica de fora. Confira separadamente as duas jornadas.
 
-### Contrato autenticado
+### Cenários de entrada e download
 
 | Grupo | Cenários disponíveis |
 | --- | --- |
 | Seleção | Um arquivo pelo catálogo, vários arquivos, repetições e arquivo disponível + indisponível. |
 | Referência externa | Links com e sem a referência externa opcional. |
 | Entrada inválida | Versão divergente, referência inválida, campo desconhecido em V2 e codificação inválida. |
-| Assinatura V2 | Ausente, chave de outra integração, item alterado e inclusão ou alteração da referência externa após assinar. |
+| Assinatura V2 (ambos os perfis) | Ausente, chave de outra integração e inclusão ou alteração da referência externa após assinar. A cobertura dos campos e posições agrupados é verificada nos testes automatizados. |
 | Formatos | DXF/DWG específicos pelo catálogo; ambos como octet-stream e checksum correto. |
 | Erros de arquivo | Vazio, HTML, extensão incompatível, gzip, checksum incorreto e redirect. |
 | Indisponibilidade | 404, 401, 403, 503 persistente e timeout de 6 segundos. |
@@ -227,7 +227,7 @@ Complete a homologação no OCS:
 1. Execute as quatro combinações com cadastros e configurações correspondentes.
 2. Confira ausência, token revogado e token de outra integração em uma integração de teste OCS com Bearer divergente; o endpoint responde 401. O cenário de permissão produz 403 mesmo com o token correto.
 3. Desative a integração na OCS e confira 404 na entrada; valide o limite 429 de entradas de acordo com a configuração OCS.
-4. Feche o acompanhamento durante uma transferência; retorne no mesmo navegador e confira pausa/retomada. Use o cenário de timeout para facilitar o teste e monitore os jobs OCS.
+4. Use **Pausa e retomada**, disponível nos dois perfis. Feche o acompanhamento durante a transferência lenta do segundo arquivo, retorne no mesmo navegador e confira que o primeiro não foi baixado novamente. O cenário **Timeout de leitura** verifica uma falha de leitura e não substitui esse teste.
 5. No erro, confira o retorno fixo para a raiz do parceiro. O demo não espera webhook nem recebe um status de pagamento.
 6. Confira a configuração da peça e, se fizer parte da homologação comercial, conclua carrinho, pedido, pagamento e apuração da comissão na OCS. Esses serviços e suas credenciais pertencem à OCS.
 7. Compare logs pelos identificadores de correlação; não registre `Authorization`, URLs assinadas ou segredos. Desabilite a gravação da query de entrada em proxies e servidores de acesso.

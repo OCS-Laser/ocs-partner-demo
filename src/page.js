@@ -1,5 +1,5 @@
 import { quotationUrl, usesPrefill } from "./config.js"
-import { scenariosFor, scenarioUrl, signatureScenarios } from "./scenarios.js"
+import { scenariosFor, scenarioUrl } from "./scenarios.js"
 
 const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (character) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -70,9 +70,6 @@ export function renderScenarios(config, items) {
   const scenarios = scenariosFor(config)
   const renderCase = (scenario) => {
     const heading = `<h3>${escapeHtml(scenario.title)}</h3><p>${escapeHtml(scenario.expected)}</p>`
-    if (signatureScenarios.includes(scenario.key) && config.entryVersion !== "v2") {
-      return `<li class="scenario-card">${heading}<span>Disponível com entrada V2 autenticada</span></li>`
-    }
     const url = scenarioUrl(config, scenario.key, items)
     const preview = prefillContract
       ? `<details><summary>Dados enviados</summary><pre class="query-preview">${escapeHtml(
@@ -97,7 +94,7 @@ export function renderScenarios(config, items) {
     <section><h2>Entrega dos arquivos</h2><p>${scenarios.files.some(({ key }) => key === "unauthorized") ? "Os casos 401/403 são intencionais e não prometem recuperação por uma nova tentativa. " : ""}
       As falhas temporárias são isoladas por X-OCS-Handoff-Id; sem ele, reinicie o demo para repetir o primeiro erro.</p>
     <ul class="scenario-grid">${scenarios.files.map(renderCase).join("")}</ul></section>
-    <section class="homologation-note"><h2>Verificações no ambiente OCS</h2><p>Teste integração desativada e limite de entradas no OCS. Durante uma importação, feche a página de acompanhamento e retorne no mesmo navegador para testar presença e retomada.</p>
+    <section class="homologation-note"><h2>Verificações no ambiente OCS</h2><p>Teste integração desativada e limite de entradas no OCS. Use “Pausa e retomada” para conferir a transferência lenta e o retorno no mesmo navegador.</p>
     ${prefillContract ? "" : "<p>Para testar credenciais no ambiente OCS, siga o roteiro de rotação no README; não coloque segredos na URL nem no navegador.</p>"}</section>
     </main><footer><a href="https://github.com/OCS-Laser/ocs-partner-demo#roteiro-de-homologação">Roteiro completo e matriz de cobertura</a></footer></body></html>`
 }
