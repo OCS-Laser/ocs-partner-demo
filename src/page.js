@@ -88,13 +88,13 @@ export function renderScenarios(config, items) {
     <p>Ambiente OCS: ${escapeHtml(config.ocsBaseUrl)} · Integração: ${escapeHtml(config.slug)}</p>
     <p>Cadastre um endpoint ${config.downloadVersion === "v2" ? "HTTPS " : ""}alcançável pela OCS com o caminho <code>${escapeHtml(config.downloadPath)}</code>. Configure o retorno para a raiz deste demo.</p>
     <p>${prefillContract
-      ? "Use um ambiente OCS que aceite o contrato de pré-preenchimento. Confira os slugs e as espessuras ativas no guia da OCS antes de testar."
+      ? "As versões devem coincidir com o cadastro salvo na OCS. Na entrada V2, confira os slugs e as espessuras ativas antes de testar o pré-preenchimento."
       : "As versões devem coincidir com o cadastro salvo na OCS. Alterá-las aqui não altera a integração na OCS."}</p></section>
     ${scenarios.prefill.length ? `<section><h2>Pré-preenchimento</h2>
       <p>Uma opção inválida deixa um campo pendente; um arquivo indisponível pode deixar um item inteiro de fora.</p>
       <ul class="scenario-grid">${scenarios.prefill.map(renderCase).join("")}</ul></section>` : ""}
     <section><h2>Entrada e seleção</h2><ul class="scenario-grid">${scenarios.entry.map(renderCase).join("")}</ul></section>
-    <section><h2>Entrega dos arquivos</h2><p>${prefillContract ? "" : "Os casos 401/403 são intencionais e não prometem recuperação por uma nova tentativa. "}
+    <section><h2>Entrega dos arquivos</h2><p>${scenarios.files.some(({ key }) => key === "unauthorized") ? "Os casos 401/403 são intencionais e não prometem recuperação por uma nova tentativa. " : ""}
       As falhas temporárias são isoladas por X-OCS-Handoff-Id; sem ele, reinicie o demo para repetir o primeiro erro.</p>
     <ul class="scenario-grid">${scenarios.files.map(renderCase).join("")}</ul></section>
     <section class="homologation-note"><h2>Verificações no ambiente OCS</h2><p>Teste integração desativada e limite de entradas no OCS. Durante uma importação, feche a página de acompanhamento e retorne no mesmo navegador para testar presença e retomada.</p>

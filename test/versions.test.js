@@ -24,35 +24,38 @@ async function withServer(config, run) {
   finally { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)) }
 }
 
-test("HMAC reproduz o vetor OCS, preservando UTF-8, ordem, repetições e ausência de LF final", () => {
+test("HMAC reproduz o vetor OCS, com campos por posição e sem LF final", () => {
   const values = {
-    v: ["2"], item_id: ["export-9d9acb5e-2b39-42a2-8c2a-ec8325062b09", "export-550e8400-e29b-41d4-a716-446655440000"],
+    v: ["2"],
+    "items[0][item_id]": ["export-9d9acb5e-2b39-42a2-8c2a-ec8325062b09"],
+    "items[0][thickness_value]": ["#16"],
+    "items[1][item_id]": ["export-550e8400-e29b-41d4-a716-446655440000"],
+    "items[1][quantity]": ["2"],
     coupon_code: ["CORTE10"]
   }
   const message = signatureMessage("parceiro-demo", values)
   assert.equal(message.endsWith("\n"), false)
-  assert.equal(signEntry(key, "parceiro-demo", values), "f89f5b24ebe023ba7014fd66eb24c4bd7fe73d8618fa577459d57950d448b06b")
+  assert.equal(signEntry(key, "parceiro-demo", values), "5c01ff6dc607147b95fc176380c19ea3039dd668212ee4146f94ce44f5f4ed2c")
   assert.notEqual(signEntry(key, "parceiro-demo", values), createHmac("sha256", Buffer.from(key, "base64url")).update(message).digest("hex"))
   const config = loadConfig({ ...settings, OCS_ENTRY_VERSION: "v2", OCS_COUPON_CODE: "CORTE10", OCS_EXTERNAL_REFERENCE: "CALCULO-789" })
   const url = new URL(quotationUrl(config, [items[0], items[1], items[0]]))
-  assert.deepEqual(url.searchParams.getAll("item_id"), [items[0].id, items[1].id, items[0].id])
-  const pairs = [...url.searchParams].filter(([name]) => name !== "sig").map(([name, value]) => `${name}=${value}`).join("&")
-  assert.equal(url.searchParams.get("sig"), createHmac("sha256", key).update(`GET\n${url.pathname}\n${pairs}`).digest("hex"))
-  for (const change of [
-    (u) => u.searchParams.set("item_id", items[1].id),
-    (u) => u.searchParams.delete("coupon_code"),
-    (u) => u.searchParams.set("external_reference", "ALTERADO")
-  ]) {
-    const altered = new URL(url)
-    change(altered)
-    const values = Object.fromEntries(["v", "item_id", "coupon_code", "external_reference"].map((name) => [name, altered.searchParams.getAll(name)]))
-    assert.notEqual(altered.searchParams.get("sig"), signEntry(key, config.slug, values))
-  }
+  const references = [0, 1, 2].map((position) => url.searchParams.get(`items[${position}][item_id]`))
+  assert.deepEqual(references, [items[0].id, items[1].id, items[0].id])
+  assert.equal(url.searchParams.has("item_id"), false)
+  const received = Object.fromEntries([...url.searchParams].reverse().map(([name, value]) => [name, [value]]))
+  assert.equal(url.searchParams.get("sig"), signEntry(key, config.slug, received))
 })
 
-for (const entryVersion of ["v1", "v2"]) for (const downloadVersion of ["v1", "v2"]) {
-  test(`entrada ${entryVersion} / download ${downloadVersion}: seleção, arquivos e isolamento de credenciais`, async () => {
-    const config = loadConfig({ ...settings, OCS_ENTRY_VERSION: entryVersion, OCS_DOWNLOAD_VERSION: downloadVersion })
+const versions = ["v1", "v2"]
+const profiles = ["authenticated", "prefill"]
+const modes = profiles.flatMap((profile) =>
+  versions.flatMap((entry) => versions.map((download) => ({ profile, entry, download }))))
+
+for (const { profile, entry: entryVersion, download: downloadVersion } of modes) {
+  test(`${profile}: entrada ${entryVersion} / download ${downloadVersion}`, async () => {
+    const config = loadConfig({
+      ...settings, OCS_CONTRACT_PROFILE: profile, OCS_ENTRY_VERSION: entryVersion, OCS_DOWNLOAD_VERSION: downloadVersion
+    })
     await withServer(config, async (origin, events) => {
       const catalog = await fetch(origin)
       assert.ok(catalog.headers.get("content-security-policy").includes(`form-action 'self' ${config.ocsBaseUrl};`))
@@ -68,7 +71,17 @@ for (const entryVersion of ["v1", "v2"]) for (const downloadVersion of ["v1", "v
       assert.equal(target.origin, config.ocsBaseUrl)
       assert.equal(target.searchParams.get("v"), entryVersion.slice(1))
       assert.equal(target.searchParams.has("sig"), entryVersion === "v2")
-      assert.deepEqual(target.searchParams.getAll("item_id"), items.map((item) => item.id))
+      const references = entryVersion === "v2"
+        ? items.map((_, position) => target.searchParams.get(`items[${position}][item_id]`))
+        : target.searchParams.getAll("item_id")
+      assert.deepEqual(references, items.map((item) => item.id))
+      const sendsPrefill = profile === "prefill" && entryVersion === "v2"
+      assert.equal(target.searchParams.get("items[0][quantity]"), sendsPrefill ? "4" : null)
+      assert.equal(target.searchParams.has("item_id"), entryVersion === "v1")
+      if (entryVersion === "v2") {
+        const received = Object.fromEntries([...target.searchParams].map(([name, value]) => [name, [value]]))
+        assert.equal(target.searchParams.get("sig"), signEntry(key, config.slug, received))
+      }
       assert.equal((await fetch(`${origin}/quote?item_id=123`)).status, 400)
       assert.equal((await fetch(`${origin}/quote`)).status, 400)
       assert.equal((await fetch(`${origin}/quote?item_id=https://evil.example`)).status, 400)
@@ -114,10 +127,10 @@ test("configuração V2 exige credenciais válidas e HTTPS; V1 permite HTTP em r
   assert.throws(() => quotationUrl(config, [{ id: items[0].id + "\n" }]))
 })
 
-test("V2 de pré-preenchimento agrupa e codifica os campos sem alterar o download nem assinar o link", async () => {
-  const config = loadConfig({ OCS_CONTRACT_PROFILE: "prefill", OCS_ENTRY_VERSION: "v2", OCS_COUPON_CODE: "CORTE10" })
+test("V2 de pré-preenchimento agrupa e codifica os campos e assina o link sem alterar o download", async () => {
+  const config = loadConfig({ ...settings, OCS_CONTRACT_PROFILE: "prefill", OCS_ENTRY_VERSION: "v2", OCS_COUPON_CODE: "CORTE10" })
   assert.equal(config.downloadPath, "/integrations/ocs/v1/files")
-  assert.throws(() => loadConfig({ OCS_CONTRACT_PROFILE: "prefill", OCS_DOWNLOAD_VERSION: "v2" }), /download V1/)
+  assert.throws(() => loadConfig({ OCS_CONTRACT_PROFILE: "prefill", OCS_DOWNLOAD_VERSION: "v2" }), /OCS_DOWNLOAD_TOKEN/)
   const sample = { ...items[0], prefill: { thickness_system: "POL", thickness_value: '1/4"', quantity: 2 } }
   const url = new URL(quotationUrl(config, [items[0], sample]))
   assert.equal(url.hash, "")
@@ -127,7 +140,8 @@ test("V2 de pré-preenchimento agrupa e codifica os campos sem alterar o downloa
   assert.equal(url.searchParams.get("items[1][quantity]"), "2")
   assert.equal(url.searchParams.has("items[1][material]"), false)
   assert.equal(url.searchParams.has("item_id"), false)
-  assert.equal(url.searchParams.has("sig"), false)
+  const received = Object.fromEntries([...url.searchParams].map(([name, value]) => [name, [value]]))
+  assert.equal(url.searchParams.get("sig"), signEntry(key, config.slug, received))
   assert.equal(url.searchParams.get("coupon_code"), "CORTE10")
 
   await withServer(config, async (origin) => {

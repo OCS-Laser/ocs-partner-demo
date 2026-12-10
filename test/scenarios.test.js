@@ -14,7 +14,7 @@ const key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 const token = "test-download-token-exclusive-to-ocs-demo-2026"
 
 function matchesSignature(config, url) {
-  const values = Object.fromEntries(["v", "item_id", "coupon_code", "external_reference"].map((name) => [name, url.searchParams.getAll(name)]))
+  const values = Object.fromEntries([...url.searchParams].map(([name, value]) => [name, [value]]))
   return url.searchParams.get("sig") === signEntry(config.signingKey, config.slug, values)
 }
 
@@ -23,7 +23,8 @@ test("links de homologação preservam assinaturas válidas e adulteram os casos
   for (const name of ["multiple", "duplicate", "coupon", "external-reference", "both-options", "partial"]) {
     assert.ok(matchesSignature(config, new URL(scenarioUrl(config, name, items))), name)
   }
-  assert.equal(new URL(scenarioUrl(config, "duplicate", items)).searchParams.getAll("item_id").length, 3)
+  const duplicate = new URL(scenarioUrl(config, "duplicate", items)).searchParams
+  assert.equal(duplicate.get("items[0][item_id]"), duplicate.get("items[2][item_id]"))
   for (const name of ["missing-signature", "tampered-item", "tampered-option", "removed-option", "added-option", "foreign-signature"]) {
     assert.equal(matchesSignature(config, new URL(scenarioUrl(config, name, items))), false, name)
   }
@@ -94,9 +95,12 @@ for (const downloadVersion of ["v1", "v2"]) {
 }
 
 test("o perfil prefill demonstra campos pendentes e arquivos omitidos com dados distintos e sem cenários autenticados", () => {
-  const config = loadConfig({ OCS_CONTRACT_PROFILE: "prefill", OCS_ENTRY_VERSION: "v2" })
+  const config = loadConfig({ OCS_BASE_URL: "https://ocs.example", OCS_SIGNING_KEY: key, OCS_CONTRACT_PROFILE: "prefill", OCS_ENTRY_VERSION: "v2" })
   const v1 = loadConfig({ OCS_CONTRACT_PROFILE: "prefill", OCS_ENTRY_VERSION: "v1" })
   const queryFor = (scenario, profile = config) => new URL(scenarioUrl(profile, scenario, items)).searchParams
+  for (const scenario of ["prefill-full", "prefill-missing-reference", "invalid-reference"]) {
+    assert.ok(matchesSignature(config, new URL(scenarioUrl(config, scenario, items))), scenario)
+  }
   const full = queryFor("prefill-full")
   assert.deepEqual([0, 1, 2].map((i) => full.get(`items[${i}][thickness_system]`)), ["MSG", "POL", "MM"])
   assert.deepEqual([0, 1, 2].map((i) => full.get(`items[${i}][thickness_value]`)), ["#16", '1/4"', "2,00"])
@@ -118,11 +122,16 @@ test("o perfil prefill demonstra campos pendentes e arquivos omitidos com dados 
   assert.equal(queryFor("partial").get("items[1][item_id]"), missing)
   assert.equal(queryFor("missing").get("items[0][item_id]"), missing)
   assert.equal(scenariosFor(v1).prefill.length, 0)
+  const bearer = loadConfig({ OCS_CONTRACT_PROFILE: "prefill", OCS_DOWNLOAD_VERSION: "v2", OCS_DOWNLOAD_TOKEN: token })
+  for (const name of ["unauthorized", "forbidden"]) {
+    assert.equal(scenariosFor(config).files.some(({ key }) => key === name), false)
+    assert.equal(scenariosFor(bearer).files.some(({ key }) => key === name), true)
+  }
   assert.throws(() => scenarioUrl(config, "missing-signature", items))
 })
 
 test("a página prefill mostra os dados enviados e o download lento começa com o DXF original", async () => {
-  const config = loadConfig({ OCS_CONTRACT_PROFILE: "prefill", OCS_ENTRY_VERSION: "v2", DEMO_ENABLE_SCENARIOS: "true" })
+  const config = loadConfig({ OCS_BASE_URL: "https://ocs.example", OCS_SIGNING_KEY: key, OCS_CONTRACT_PROFILE: "prefill", OCS_ENTRY_VERSION: "v2", DEMO_ENABLE_SCENARIOS: "true" })
   const server = createServer(createApp({ config, logger: { info() {}, error() {} } }))
   server.listen(0, "127.0.0.1")
   await once(server, "listening")

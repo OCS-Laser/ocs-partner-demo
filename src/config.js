@@ -33,14 +33,11 @@ export function loadConfig(env = process.env) {
   if (!["authenticated", "prefill"].includes(contractProfile)) {
     throw new Error("OCS_CONTRACT_PROFILE deve ser authenticated ou prefill.")
   }
-  if (contractProfile === "prefill" && downloadVersion !== "v1") {
-    throw new Error("O perfil prefill usa o endpoint de download V1.")
-  }
   if (!["http:", "https:"].includes(baseUrl.protocol) || baseUrl.username || baseUrl.password ||
       baseUrl.pathname !== "/" || baseUrl.search || baseUrl.hash) {
     throw new Error("OCS_BASE_URL deve usar HTTP ou HTTPS, sem caminho, credenciais, query ou fragmento.")
   }
-  const signedEntry = contractProfile === "authenticated" && entryVersion === "v2"
+  const signedEntry = entryVersion === "v2"
   if (signedEntry && baseUrl.protocol !== "https:") {
     throw new Error("A entrada V2 autenticada exige OCS_BASE_URL com HTTPS, inclusive em homologação.")
   }
@@ -88,12 +85,13 @@ export function quotationUrl(config, items, options = {}) {
     throw new Error("Selecione referências válidas de arquivos autorizados.")
   }
   const values = { v: [config.entryVersion.slice(1)] }
-  if (usesPrefill(config)) {
+  if (config.entryVersion === "v2") {
+    const fields = usesPrefill(config) ? prefillFields : []
     items.forEach((item, position) => {
       values[`items[${position}][item_id]`] = [item.id]
-      for (const field of prefillFields) {
+      for (const field of fields) {
         const value = item.prefill?.[field]
-        if (value !== undefined && value !== null) values[`items[${position}][${field}]`] = [value]
+        if (value !== undefined && value !== null) values[`items[${position}][${field}]`] = [String(value)]
       }
     })
   } else {
@@ -108,7 +106,7 @@ export function quotationUrl(config, items, options = {}) {
   for (const [name, entries] of Object.entries(values)) {
     for (const value of entries) url.searchParams.append(name, value)
   }
-  if (config.contractProfile === "authenticated" && config.entryVersion === "v2") {
+  if (config.entryVersion === "v2") {
     url.searchParams.set("sig", signEntry(config.signingKey, config.slug, values))
   }
   return url.href

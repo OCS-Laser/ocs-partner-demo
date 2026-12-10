@@ -1,9 +1,13 @@
 import { createHmac } from "node:crypto"
 
-// Values are decoded, validated strings. Preserve repeated item_id occurrences.
+function encode(value) {
+  return encodeURIComponent(value).replace(/[!'()*]/g, (char) =>
+    `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
+}
+
 export function signatureMessage(slug, values) {
-  const pairs = ["v", "item_id", "coupon_code", "external_reference"].flatMap((name) =>
-    (values[name] || []).map((value) => `${name}=${value}`))
+  const pairs = Object.keys(values).filter((name) => name !== "sig").sort().flatMap((name) =>
+    values[name].map((value) => `${encode(name)}=${encode(value)}`))
   return ["GET", `/p/${slug}/import`, pairs.join("&")].join("\n")
 }
 

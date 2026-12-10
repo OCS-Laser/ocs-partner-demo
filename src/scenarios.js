@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import { quotationUrl, usesPrefill } from "./config.js"
+import { signEntry } from "./signature.js"
 
 // Stable public fixture IDs, never production access tokens.
 export const demoReference = (name) => `demo_${createHash("sha256").update(name).digest("base64url")}`
@@ -27,13 +28,13 @@ export const fileScenarios = cases.map(([key, title, expected]) => ({ key, title
 
 export const entryScenarios = [
   ["multiple", "Vários arquivos", "Todos os arquivos selecionados chegam à cotação."],
-  ["duplicate", "Referências repetidas", "A assinatura inclui as repetições; a OCS importa cada referência uma vez."],
+  ["duplicate", "Referências repetidas", "A OCS importa cada ocorrência como um item, mesmo quando a referência é igual."],
   ["coupon", "Cupom opcional", "Envia o cupom configurado ou CORTE10; confirme o acordo no ambiente OCS."],
   ["external-reference", "Referência externa", "Envia CALCULO-789 para suporte."],
   ["both-options", "Os dois opcionais", "Inclui cupom e referência externa no cálculo da assinatura."],
   ["partial", "Arquivo disponível e indisponível", "Acompanhe a falha no segundo arquivo e o retorno ao parceiro."],
   ["wrong-version", "Versão divergente", "400 na entrada; não deve criar importação."],
-  ["invalid-reference", "Referência inválida", "400 na entrada; não deve criar importação."],
+  ["invalid-reference", "Referência inválida", "A posição inválida é omitida da cotação."],
   ["unknown-field", "Campo desconhecido", "Entrada V2 rejeita com 400; V1 mantém seu contrato atual."],
   ["bad-encoding", "Codificação inválida", "400 para escape percentual inválido."],
   ["missing-signature", "Assinatura ausente", "Entrada V2 rejeita com 400."],
@@ -101,7 +102,8 @@ export function scenariosFor(config) {
       resumeScenario
     ],
     prefill: usesPrefill(config) ? prefillScenarios : [],
-    files: fileScenarios.filter(({ key }) => !["slow-dxf", "unauthorized", "forbidden"].includes(key))
+    files: fileScenarios.filter(({ key }) => key !== "slow-dxf" &&
+      (config.downloadVersion === "v2" || !["unauthorized", "forbidden"].includes(key)))
   }
 }
 
@@ -118,7 +120,7 @@ export function scenarioUrl(config, key, items) {
   if (key === "duplicate") selected = [first, second, first]
   if (key === "partial") selected = [first, fileScenarios.find((scenario) => scenario.key === "missing")]
   if (key === "resume") selected = [first, fileScenarios.find((scenario) => scenario.key === "slow-dxf")]
-  if (key === "invalid-reference" && config.contractProfile === "prefill") selected = [first, second]
+  if (key === "invalid-reference") selected = [first, second]
   if (["coupon", "both-options", "removed-option"].includes(key)) options.coupon_code = config.couponCode || "CORTE10"
   if (["external-reference", "both-options", "tampered-option"].includes(key)) options.external_reference = "CALCULO-789"
   const signingConfig = key === "foreign-signature"
@@ -126,16 +128,19 @@ export function scenarioUrl(config, key, items) {
   const url = new URL(quotationUrl(signingConfig, selected, options))
   if (key === "wrong-version") url.searchParams.set("v", config.entryVersion === "v2" ? "1" : "2")
   if (key === "invalid-reference") {
-    if (usesPrefill(config)) {
+    if (config.entryVersion === "v2") {
       url.searchParams.set("items[1][item_id]", "123")
-    } else if (config.contractProfile === "prefill") {
+    } else {
       url.searchParams.delete("item_id", second.id)
       url.searchParams.append("item_id", "123")
-    } else {
-      url.searchParams.set("item_id", "123")
     }
   }
   if (key === "prefill-missing-reference") url.searchParams.delete("items[1][item_id]")
+  if (config.entryVersion === "v2" && ["invalid-reference", "prefill-missing-reference"].includes(key)) {
+    // Estes casos validam a importação parcial de uma entrada autenticada.
+    const values = Object.fromEntries([...url.searchParams].map(([name, value]) => [name, [value]]))
+    url.searchParams.set("sig", signEntry(config.signingKey, config.slug, values))
+  }
   if (key === "unknown-field") url.searchParams.set("campo_desconhecido", "teste")
   if (key === "missing-signature") url.searchParams.delete("sig")
   if (key === "tampered-item") url.searchParams.set("item_id", second.id)
