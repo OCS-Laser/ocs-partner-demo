@@ -5,7 +5,7 @@ try {
   const config = loadConfig()
   const server = createApp({ config }).listen(config.port, "127.0.0.1", () => {
     console.info(`Parceiro de exemplo: http://localhost:${config.port}`)
-    console.info(`Integração: entrada ${config.entryVersion}; download ${config.downloadVersion}; endpoint ${config.downloadPath}`)
+    console.info(`Integração: perfil ${config.contractProfile}; entrada ${config.entryVersion}; download ${config.downloadVersion}; endpoint ${config.downloadPath}`)
     console.info(`Túnel: ngrok http ${config.port}`)
   })
   server.on("error", (error) => {

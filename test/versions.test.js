@@ -113,3 +113,41 @@ test("configuração V2 exige credenciais válidas e HTTPS; V1 permite HTTP em r
   assert.throws(() => quotationUrl(config, []))
   assert.throws(() => quotationUrl(config, [{ id: items[0].id + "\n" }]))
 })
+
+test("V2 de pré-preenchimento agrupa e codifica os campos sem alterar o download nem assinar o link", async () => {
+  const config = loadConfig({ OCS_CONTRACT_PROFILE: "prefill", OCS_ENTRY_VERSION: "v2", OCS_COUPON_CODE: "CORTE10" })
+  assert.equal(config.downloadPath, "/integrations/ocs/v1/files")
+  assert.throws(() => loadConfig({ OCS_CONTRACT_PROFILE: "prefill", OCS_DOWNLOAD_VERSION: "v2" }), /download V1/)
+  const sample = { ...items[0], prefill: { thickness_system: "POL", thickness_value: '1/4"', quantity: 2 } }
+  const url = new URL(quotationUrl(config, [items[0], sample]))
+  assert.equal(url.hash, "")
+  assert.match(url.search, /items%5B0%5D%5Bthickness_value%5D=%2316/)
+  assert.match(url.search, /items%5B1%5D%5Bthickness_value%5D=1%2F4%22/)
+  assert.equal(url.searchParams.get("items[0][item_id]"), url.searchParams.get("items[1][item_id]"))
+  assert.equal(url.searchParams.get("items[1][quantity]"), "2")
+  assert.equal(url.searchParams.has("items[1][material]"), false)
+  assert.equal(url.searchParams.has("item_id"), false)
+  assert.equal(url.searchParams.has("sig"), false)
+  assert.equal(url.searchParams.get("coupon_code"), "CORTE10")
+
+  await withServer(config, async (origin) => {
+    const selection = new URL("/quote", origin)
+    selection.searchParams.append("item_id", items[0].id)
+    selection.searchParams.append("item_id", items[0].id)
+    selection.searchParams.set("items[0][quantity]", "99")
+    const response = await fetch(selection, { redirect: "manual" })
+    assert.equal(response.status, 302)
+    const params = new URL(response.headers.get("location")).searchParams
+    assert.equal(params.get("items[0][quantity]"), "4")
+    assert.equal(params.get("items[1][item_id]"), items[0].id)
+    const file = await fetch(`${origin}${config.downloadPath}?item_id=${items[0].id}`)
+    assert.deepEqual(Buffer.from(await file.arrayBuffer()), await readFile(items[0].path))
+  })
+})
+
+test("V1 do perfil prefill mantém query plana e a ordem das ocorrências", () => {
+  const config = loadConfig({ OCS_CONTRACT_PROFILE: "prefill" })
+  const selected = [items[1], items[0], items[1]]
+  const params = new URL(quotationUrl(config, selected)).searchParams
+  assert.deepEqual([...params], [["v", "1"], ...selected.map(({ id }) => ["item_id", id])])
+})
