@@ -29,9 +29,7 @@ export const fileScenarios = cases.map(([key, title, expected]) => ({ key, title
 export const entryScenarios = [
   ["multiple", "Vários arquivos", "Todos os arquivos selecionados chegam à cotação."],
   ["duplicate", "Referências repetidas", "A OCS importa cada ocorrência como um item, mesmo quando a referência é igual."],
-  ["coupon", "Cupom opcional", "Envia o cupom configurado ou CORTE10; confirme o acordo no ambiente OCS."],
   ["external-reference", "Referência externa", "Envia CALCULO-789 para suporte."],
-  ["both-options", "Os dois opcionais", "Inclui cupom e referência externa no cálculo da assinatura."],
   ["partial", "Arquivo disponível e indisponível", "Acompanhe a falha no segundo arquivo e o retorno ao parceiro."],
   ["wrong-version", "Versão divergente", "400 na entrada; não deve criar importação."],
   ["invalid-reference", "Referência inválida", "A posição inválida é omitida da cotação."],
@@ -40,18 +38,16 @@ export const entryScenarios = [
   ["missing-signature", "Assinatura ausente", "Entrada V2 rejeita com 400."],
   ["tampered-item", "Item alterado após assinar", "Entrada V2 rejeita com 400."],
   ["tampered-option", "Opcional alterado após assinar", "Entrada V2 rejeita com 400."],
-  ["removed-option", "Opcional removido após assinar", "Entrada V2 rejeita com 400."],
   ["added-option", "Opcional incluído após assinar", "Entrada V2 rejeita com 400."],
   ["foreign-signature", "Chave de outra integração", "Entrada V2 rejeita com 400."]
 ].map(([key, title, expected]) => ({ key, title, expected }))
 
 export const signatureScenarios = [
-  "missing-signature", "tampered-item", "tampered-option", "removed-option", "added-option", "foreign-signature"
+  "missing-signature", "tampered-item", "tampered-option", "added-option", "foreign-signature"
 ]
 const authenticatedOnly = [...signatureScenarios, "wrong-version", "unknown-field", "bad-encoding"]
 const prefillExpected = {
   duplicate: "A OCS abre a cotação com três itens na ordem enviada, incluindo o primeiro arquivo duas vezes.",
-  "both-options": "Cupom e referência externa seguem fora dos grupos de itens.",
   partial: "A OCS lista o arquivo ausente e oferece seguir com a cotação parcial ou voltar ao parceiro.",
   "invalid-reference": "A OCS identifica a segunda posição como inválida e oferece seguir só com o primeiro arquivo."
 }
@@ -115,14 +111,12 @@ export function scenarioUrl(config, key, items) {
   const scenario = [...groups.prefill, ...groups.entry].find((scenario) => scenario.key === key)
   if (!scenario) throw new Error("Cenário inexistente para este perfil.")
   let selected = scenario.select?.(items) ?? [first]
-  const options = { coupon_code: "", external_reference: "" }
   if (key === "multiple") selected = items
   if (key === "duplicate") selected = [first, second, first]
   if (key === "partial") selected = [first, fileScenarios.find((scenario) => scenario.key === "missing")]
   if (key === "resume") selected = [first, fileScenarios.find((scenario) => scenario.key === "slow-dxf")]
   if (key === "invalid-reference") selected = [first, second]
-  if (["coupon", "both-options", "removed-option"].includes(key)) options.coupon_code = config.couponCode || "CORTE10"
-  if (["external-reference", "both-options", "tampered-option"].includes(key)) options.external_reference = "CALCULO-789"
+  const options = { external_reference: ["external-reference", "tampered-option"].includes(key) ? "CALCULO-789" : "" }
   const signingConfig = key === "foreign-signature"
     ? { ...config, signingKey: (config.signingKey === "B".repeat(43) ? "C" : "B").repeat(43) } : config
   const url = new URL(quotationUrl(signingConfig, selected, options))
@@ -145,7 +139,6 @@ export function scenarioUrl(config, key, items) {
   if (key === "missing-signature") url.searchParams.delete("sig")
   if (key === "tampered-item") url.searchParams.set("item_id", second.id)
   if (key === "tampered-option") url.searchParams.set("external_reference", "ALTERADO-789")
-  if (key === "removed-option") url.searchParams.delete("coupon_code")
   if (key === "added-option") url.searchParams.set("external_reference", "NOVO-789")
   return url.href + (key === "bad-encoding" ? "&external_reference=%GG" : "")
 }

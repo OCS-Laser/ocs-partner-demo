@@ -31,13 +31,13 @@ test("HMAC reproduz o vetor OCS, com campos por posição e sem LF final", () =>
     "items[0][thickness_value]": ["#16"],
     "items[1][item_id]": ["export-550e8400-e29b-41d4-a716-446655440000"],
     "items[1][quantity]": ["2"],
-    coupon_code: ["CORTE10"]
+    external_reference: ["CALCULO-789"]
   }
   const message = signatureMessage("parceiro-demo", values)
   assert.equal(message.endsWith("\n"), false)
-  assert.equal(signEntry(key, "parceiro-demo", values), "5c01ff6dc607147b95fc176380c19ea3039dd668212ee4146f94ce44f5f4ed2c")
+  assert.equal(signEntry(key, "parceiro-demo", values), "019a19e86ebe80ec61e0acd9340bb642f139f409d7caecab8254c8abe3d3167c")
   assert.notEqual(signEntry(key, "parceiro-demo", values), createHmac("sha256", Buffer.from(key, "base64url")).update(message).digest("hex"))
-  const config = loadConfig({ ...settings, OCS_ENTRY_VERSION: "v2", OCS_COUPON_CODE: "CORTE10", OCS_EXTERNAL_REFERENCE: "CALCULO-789" })
+  const config = loadConfig({ ...settings, OCS_ENTRY_VERSION: "v2", OCS_EXTERNAL_REFERENCE: "CALCULO-789" })
   const url = new URL(quotationUrl(config, [items[0], items[1], items[0]]))
   const references = [0, 1, 2].map((position) => url.searchParams.get(`items[${position}][item_id]`))
   assert.deepEqual(references, [items[0].id, items[1].id, items[0].id])
@@ -120,7 +120,7 @@ test("configuração V2 exige credenciais válidas e HTTPS; V1 permite HTTP em r
     { OCS_ENTRY_VERSION: "v2" }, { OCS_DOWNLOAD_VERSION: "v2" },
     { ...settings, OCS_ENTRY_VERSION: "v2", OCS_BASE_URL: "http://localhost:3000" },
     { ...settings, OCS_SIGNING_KEY: key + "\n" }, { ...settings, OCS_DOWNLOAD_TOKEN: token + "\n" },
-    { OCS_COUPON_CODE: "CORTE10\n" }, { OCS_PARTNER_SLUG: "demo\n" }
+    { OCS_EXTERNAL_REFERENCE: "CALCULO-789\n" }, { OCS_PARTNER_SLUG: "demo\n" }
   ]) assert.throws(() => loadConfig(env), Error)
   const config = loadConfig(settings)
   assert.throws(() => quotationUrl(config, []))
@@ -128,7 +128,7 @@ test("configuração V2 exige credenciais válidas e HTTPS; V1 permite HTTP em r
 })
 
 test("V2 de pré-preenchimento agrupa e codifica os campos e assina o link sem alterar o download", async () => {
-  const config = loadConfig({ ...settings, OCS_CONTRACT_PROFILE: "prefill", OCS_ENTRY_VERSION: "v2", OCS_COUPON_CODE: "CORTE10" })
+  const config = loadConfig({ ...settings, OCS_CONTRACT_PROFILE: "prefill", OCS_ENTRY_VERSION: "v2", OCS_EXTERNAL_REFERENCE: "CALCULO-789" })
   assert.equal(config.downloadPath, "/integrations/ocs/v1/files")
   assert.throws(() => loadConfig({ OCS_CONTRACT_PROFILE: "prefill", OCS_DOWNLOAD_VERSION: "v2" }), /OCS_DOWNLOAD_TOKEN/)
   const sample = { ...items[0], prefill: { thickness_system: "POL", thickness_value: '1/4"', quantity: 2 } }
@@ -142,7 +142,7 @@ test("V2 de pré-preenchimento agrupa e codifica os campos e assina o link sem a
   assert.equal(url.searchParams.has("item_id"), false)
   const received = Object.fromEntries([...url.searchParams].map(([name, value]) => [name, [value]]))
   assert.equal(url.searchParams.get("sig"), signEntry(key, config.slug, received))
-  assert.equal(url.searchParams.get("coupon_code"), "CORTE10")
+  assert.equal(url.searchParams.get("external_reference"), "CALCULO-789")
 
   await withServer(config, async (origin) => {
     const selection = new URL("/quote", origin)

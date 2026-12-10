@@ -20,12 +20,12 @@ function matchesSignature(config, url) {
 
 test("links de homologação preservam assinaturas válidas e adulteram os casos negativos intencionais", () => {
   const config = loadConfig({ OCS_BASE_URL: "https://ocs.example", OCS_ENTRY_VERSION: "v2", OCS_SIGNING_KEY: key })
-  for (const name of ["multiple", "duplicate", "coupon", "external-reference", "both-options", "partial"]) {
+  for (const name of ["multiple", "duplicate", "external-reference", "partial"]) {
     assert.ok(matchesSignature(config, new URL(scenarioUrl(config, name, items))), name)
   }
   const duplicate = new URL(scenarioUrl(config, "duplicate", items)).searchParams
   assert.equal(duplicate.get("items[0][item_id]"), duplicate.get("items[2][item_id]"))
-  for (const name of ["missing-signature", "tampered-item", "tampered-option", "removed-option", "added-option", "foreign-signature"]) {
+  for (const name of ["missing-signature", "tampered-item", "tampered-option", "added-option", "foreign-signature"]) {
     assert.equal(matchesSignature(config, new URL(scenarioUrl(config, name, items))), false, name)
   }
   assert.equal(new URL(scenarioUrl(config, "wrong-version", items)).searchParams.get("v"), "1")

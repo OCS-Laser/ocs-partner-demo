@@ -37,8 +37,7 @@ test("a página oferece o mesmo arquivo no botão OCS e no download", async () =
   assert.equal(button.pathname, "/p/oficina-demo/import")
   assert.equal(button.searchParams.get("v"), "1")
   assert.deepEqual(button.searchParams.getAll("item_id"), [item.id])
-  assert.equal(button.searchParams.has("coupon_code"), false)
-  assert.equal(button.searchParams.has("external_reference"), false)
+  assert.deepEqual([...button.searchParams.keys()], ["v", "item_id"])
   assert.ok(hrefs.includes(downloadPath))
   const css = await fetch(new URL("/styles.css", origin))
   assert.equal(css.status, 200)
@@ -104,14 +103,14 @@ test("headers OCS são opcionais e permitem correlacionar o download nos logs", 
     entry.handoff_id === "handoff-teste" && entry.request_id === "request-teste"))
 })
 
-test("link aceita várias referências repetindo item_id e inclui opcionais configurados", () => {
+test("link aceita várias referências repetindo item_id e inclui a referência externa configurada", () => {
   const customConfig = loadConfig({
-    OCS_BASE_URL: "https://ocs.example/", OCS_COUPON_CODE: "DEMO_10", OCS_EXTERNAL_REFERENCE: "CALCULO-789"
+    OCS_BASE_URL: "https://ocs.example/", OCS_EXTERNAL_REFERENCE: "CALCULO-789"
   })
   const secondItem = { id: "EXP-44a78dd2-6792-48e3-950f-742b8f74815f" }
   const url = new URL(quotationUrl(customConfig, [item, secondItem]))
   assert.deepEqual(url.searchParams.getAll("item_id"), [item.id, secondItem.id])
-  assert.equal(url.searchParams.get("coupon_code"), "DEMO_10")
+  assert.deepEqual([...url.searchParams.keys()], ["v", "item_id", "item_id", "external_reference"])
   assert.equal(url.searchParams.get("external_reference"), "CALCULO-789")
 })
 
@@ -123,7 +122,7 @@ test("configuração rejeita porta, slug, URL e referências opcionais inválido
     { OCS_BASE_URL: "https://usuario:senha@ocs.example" },
     { OCS_BASE_URL: "https://ocs.example?x=1" }, { OCS_BASE_URL: "https://ocs.example#x" },
     { OCS_BASE_URL: "javascript:alert(1)" }, { OCS_BASE_URL: "invalido" },
-    { OCS_COUPON_CODE: "CUPOM COM ESPACO" }, { OCS_EXTERNAL_REFERENCE: "-CALCULO" }
+    { OCS_EXTERNAL_REFERENCE: "-CALCULO" }
   ]) assert.throws(() => loadConfig(env), Error, JSON.stringify(env))
   assert.equal(loadConfig({}).ocsBaseUrl, "http://localhost:3000")
 })

@@ -56,12 +56,9 @@ export function loadConfig(env = process.env) {
     throw new Error("OCS_PARTNER_SLUG deve conter letras minúsculas, números e hífens entre palavras, até 64 caracteres.")
   }
 
-  const optional = (key) => {
-    const value = env[key] || ""
-    if (value && (value.trim() !== value || !optionalReference.test(value))) {
-      throw new Error(`${key} deve ter de 1 a 128 caracteres: letras ASCII, números, hífen ou sublinhado; comece com letra ou número.`)
-    }
-    return value
+  const externalReference = env.OCS_EXTERNAL_REFERENCE || ""
+  if (externalReference && (externalReference.trim() !== externalReference || !optionalReference.test(externalReference))) {
+    throw new Error("OCS_EXTERNAL_REFERENCE deve ter de 1 a 128 caracteres: letras ASCII, números, hífen ou sublinhado; comece com letra ou número.")
   }
 
   return {
@@ -75,8 +72,7 @@ export function loadConfig(env = process.env) {
     signingKey,
     downloadToken,
     scenariosEnabled: env.DEMO_ENABLE_SCENARIOS === "true",
-    couponCode: optional("OCS_COUPON_CODE"),
-    externalReference: optional("OCS_EXTERNAL_REFERENCE")
+    externalReference
   }
 }
 
@@ -97,11 +93,11 @@ export function quotationUrl(config, items, options = {}) {
   } else {
     values.item_id = items.map((item) => item.id)
   }
-  for (const name of ["coupon_code", "external_reference"]) {
-    const value = options[name] ?? (name === "coupon_code" ? config.couponCode : config.externalReference)
-    if (value && (value.trim() !== value || !optionalReference.test(value))) throw new Error(`Referência opcional inválida: ${name}.`)
-    if (value) values[name] = [value]
+  const externalReference = options.external_reference ?? config.externalReference
+  if (externalReference && (externalReference.trim() !== externalReference || !optionalReference.test(externalReference))) {
+    throw new Error("Referência externa inválida.")
   }
+  if (externalReference) values.external_reference = [externalReference]
   const url = new URL(`/p/${config.slug}/import`, config.ocsBaseUrl)
   for (const [name, entries] of Object.entries(values)) {
     for (const value of entries) url.searchParams.append(name, value)

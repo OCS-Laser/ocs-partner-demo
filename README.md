@@ -47,7 +47,6 @@ Cadastre a URL HTTPS do túnel na OCS. Se ela mudar, atualize o endpoint e o ret
 | `OCS_DOWNLOAD_VERSION` | `v1` | Versão do download: `v1` ou `v2`, igual à configuração na OCS. |
 | `OCS_SIGNING_KEY` | vazio | Chave literal de 43 caracteres exportada pela OCS; obrigatória na entrada V2 autenticada. |
 | `OCS_DOWNLOAD_TOKEN` | vazio | Bearer emitido pelo parceiro e cadastrado na OCS; obrigatório no download V2. Use ao menos 32 caracteres de alta entropia. |
-| `OCS_COUPON_CODE` | vazio | Cupom opcional acordado; não é uma credencial. |
 | `OCS_EXTERNAL_REFERENCE` | vazio | Referência opcional da operação, sem dados pessoais. |
 | `DEMO_ENABLE_SCENARIOS` | `false` | `true` habilita `/homologacao` e exportações que simulam falhas. |
 
@@ -57,7 +56,7 @@ No cadastro administrativo OCS, configure as versões, a URL do endpoint de down
 
 | Campo | Valor |
 | --- | --- |
-| Parceiro e integração | Ativos; na ativação, o parceiro deve ter exatamente um cupom ativo. |
+| Parceiro e integração | Ativos; confirme a ativação com a equipe OCS. |
 | Slug | Mesmo `OCS_PARTNER_SLUG` do `.env`. |
 | Versão da entrada | Mesmo `OCS_ENTRY_VERSION`. |
 | Versão do download | Mesmo `OCS_DOWNLOAD_VERSION`. |
@@ -88,7 +87,7 @@ Para mudar de combinação, atualize ambas as configurações: cadastro OCS e `.
 
 O servidor autoriza as referências do catálogo antes de emitir o link. A assinatura usa HMAC-SHA-256 com os bytes UTF-8 do texto de 43 caracteres da chave, **sem decodificar Base64url**. A mensagem tem três linhas LF, sem quebra final: `GET`, `/p/<slug>/import` e todos os pares, exceto `sig`, em ordem ASCII pelo nome decodificado. Codifique os nomes e os valores em UTF-8 com percent-encoding, preservando apenas letras ASCII, dígitos e `-._~`; use `%20` para espaços e hexadecimais maiúsculos. A assinatura é hexadecimal minúsculo de 64 caracteres, em `sig`.
 
-[src/signature.js](src/signature.js) implementa a regra. `npm test` reproduz o vetor publicado pela OCS: chave fictícia `AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8`, assinatura esperada `5c01ff6dc607147b95fc176380c19ea3039dd668212ee4146f94ce44f5f4ed2c`. O vetor usa os dois itens `export-9d9acb5e-2b39-42a2-8c2a-ec8325062b09`, `export-550e8400-e29b-41d4-a716-446655440000` nas posições 0 e 1, `items[0][thickness_value]=#16`, `items[1][quantity]=2` e `coupon_code=CORTE10`; a chave fictícia não autoriza uma integração real.
+[src/signature.js](src/signature.js) implementa a regra. `npm test` reproduz o vetor publicado pela OCS: chave fictícia `AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8`, assinatura esperada `019a19e86ebe80ec61e0acd9340bb642f139f409d7caecab8254c8abe3d3167c`. O vetor usa os dois itens `export-9d9acb5e-2b39-42a2-8c2a-ec8325062b09`, `export-550e8400-e29b-41d4-a716-446655440000` nas posições 0 e 1, `items[0][thickness_value]=#16`, `items[1][quantity]=2` e `external_reference=CALCULO-789`; a chave fictícia não autoriza uma integração real.
 
 ### Download V2: token do parceiro
 
@@ -105,7 +104,7 @@ A chave HMAC e o token são independentes. Nenhum aparece em HTML, JavaScript do
 ## Jornada de cotação
 
 1. O cliente abre o catálogo e escolhe **Cotar na OCS**, **Cotar todos os arquivos** ou marca várias peças e usa **Cotar peças selecionadas**.
-2. O servidor monta o link de entrada sem chamada prévia à OCS. No perfil autenticado, a entrada V2 é assinada; no perfil de pré-preenchimento, a entrada V2 agrupa os dados por posição.
+2. O servidor monta o link de entrada sem chamada prévia à OCS. Nos dois perfis, a entrada V2 agrupa e assina os dados no servidor. O perfil `prefill` inclui os campos opcionais de configuração de cada peça.
 3. O navegador abre `GET /p/:slug/import` na OCS e segue o `302` para o acompanhamento na mesma sessão.
 4. A OCS consulta o endpoint fixo com uma referência por chamada; o parceiro envia os bytes.
 5. Mantenha o acompanhamento aberto durante a importação e confira a configuração de material, espessura e quantidade.
@@ -136,7 +135,7 @@ DEMO_ENABLE_SCENARIOS=true
 
 O token de download fica vazio em V1. Para testar download V2, selecione `OCS_DOWNLOAD_VERSION=v2`, publique o endpoint via HTTPS e configure `OCS_DOWNLOAD_TOKEN` no demo e na OCS, sem alterar a chave de entrada. Se Rails e o demo estiverem na mesma máquina e a OCS puder alcançar o Express em loopback, use `http://127.0.0.1:3001/integrations/ocs/v1/files` como endpoint e `http://localhost:3001/` como retorno. Caso contrário, use endereços alcançáveis pelos respectivos ambientes.
 
-O link envia `v=2` e os campos `item_id`, `material`, `thickness_system`, `thickness_value` e `quantity` por posição, começando em zero. O gerador usa `URLSearchParams`, inclusive para codificar os colchetes, o `#` de MSG e as aspas de POL. Cupom e referência externa continuam fora dos grupos.
+O link envia `v=2` e os campos `item_id`, `material`, `thickness_system`, `thickness_value` e `quantity` por posição, começando em zero. O gerador usa `URLSearchParams`, inclusive para codificar os colchetes, o `#` de MSG e as aspas de POL. A referência externa opcional fica fora dos grupos e também é assinada quando presente.
 
 ```js
 // No servidor do parceiro, usando a mesma implementação do demo.
@@ -174,7 +173,7 @@ Accept: application/dxf, application/dwg, application/octet-stream
 
 Em V1, use `/integrations/ocs/v1/files`, sem `Authorization`. Para exportações normais, a resposta é `200`, com `Content-Disposition` e extensão correta, `Content-Type` específico e os bytes originais. Não há redirect, compressão, cache condicional ou resposta parcial por Range. `Content-Length` corresponde aos bytes. Os cenários também oferecem `application/octet-stream` e `Digest: sha-256=<Base64>`.
 
-A conexão precisa ocorrer em até 5 segundos e não pode haver pausas superiores a 5 segundos na leitura. `X-OCS-Handoff-Id` e `X-OCS-Request-Id` são apenas correlação; não autorizam o download. Não é necessário CORS, cookies, login ou cupom para a consulta de servidor para servidor.
+A conexão precisa ocorrer em até 5 segundos e não pode haver pausas superiores a 5 segundos na leitura. `X-OCS-Handoff-Id` e `X-OCS-Request-Id` são apenas correlação; não autorizam o download. Não é necessário CORS, cookies ou login para a consulta de servidor para servidor.
 
 Teste V1 (use seu domínio público):
 
@@ -213,9 +212,9 @@ Abra **Dados enviados** para inspecionar os parâmetros de um cenário. Use **Ex
 | Grupo | Cenários disponíveis |
 | --- | --- |
 | Seleção | Um arquivo pelo catálogo, vários arquivos, repetições e arquivo disponível + indisponível. |
-| Opcionais | Cupom, referência externa, ambos e ausência de ambos. Confirme o cupom no cadastro. |
+| Referência externa | Links com e sem a referência externa opcional. |
 | Entrada inválida | Versão divergente, referência inválida, campo desconhecido em V2 e codificação inválida. |
-| Assinatura V2 | Ausente, chave de outra integração, item alterado e inclusão/alteração/remoção de opcional após assinar. |
+| Assinatura V2 | Ausente, chave de outra integração, item alterado e inclusão ou alteração da referência externa após assinar. |
 | Formatos | DXF/DWG específicos pelo catálogo; ambos como octet-stream e checksum correto. |
 | Erros de arquivo | Vazio, HTML, extensão incompatível, gzip, checksum incorreto e redirect. |
 | Indisponibilidade | 404, 401, 403, 503 persistente e timeout de 6 segundos. |
