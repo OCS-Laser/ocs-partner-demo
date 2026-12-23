@@ -4,13 +4,25 @@ Implementação executável do lado do parceiro para a integração de arquivos 
 
 O projeto usa Node.js e Express, sem Rails ou banco de dados. Inclui catálogo DXF/DWG, seleção de uma ou várias peças e cenários de homologação para entrada e download V1/V2, com e sem pré-preenchimento.
 
-## Escolha as versões e o perfil
+## Compare os exemplos
+
+Abra a **Oficina Exemplo** em [localhost:3001](http://localhost:3001) depois de [executar o projeto](#executar). As três abas demonstram o que implementar no servidor do parceiro:
+
+| Exemplo | Parâmetros públicos | Na OCS |
+| --- | --- | --- |
+| [Entrada V1](http://localhost:3001/?context=v1) | `v=1` e um `item_id` por ocorrência | O cliente escolhe as opções de corte. |
+| [Entrada V2](http://localhost:3001/?context=v2) | `v=2` e uma referência em cada `items[i]` | Mesma experiência, com o link assinado pelo servidor. |
+| [V2 com pré-preenchimento](http://localhost:3001/?context=prefill) | Os mesmos grupos V2, com atributos opcionais também assinados | O cliente revisa as sugestões e completa o que faltar. |
+
+**Ver código** explica a montagem. Use **Como funciona esta integração?** para uma peça, ou **Ver parâmetros da seleção** para comparar o lote entre os exemplos. A cópia contém os campos legíveis, sem assinatura. A URL real é codificada e, em V2, assinada no servidor ao cotar. A prévia funciona mesmo sem cadastro para a versão escolhida; nesse caso o envio fica desabilitado.
+
+## Entenda as duas direções
 
 A entrada e o download são configurados separadamente. Use as mesmas versões no demo e no cadastro da OCS.
 
 - **Entrada V1**: `item_id` repetido, sem assinatura. **Entrada V2**: itens agrupados e assinados no servidor do demo.
 - **Download V1**: sem credencial. **Download V2**: exige o token Bearer do parceiro, independentemente da entrada.
-- `OCS_CONTRACT_PROFILE=prefill` acrescenta material, espessura e quantidade por posição na entrada V2. `authenticated` (padrão) envia só a referência por posição na V2. Os dois perfis aceitam as quatro combinações de entrada e download.
+- **Pré-preenchimento**: opção da entrada V2, não uma terceira integração. A mesma chave assina o link com ou sem sugestões.
 
 ## Executar
 
@@ -37,36 +49,71 @@ Cadastre a URL HTTPS do túnel na OCS. Se ela mudar, atualize o endpoint e o ret
 
 ## Configuração e cadastro OCS
 
-| Variável | Padrão | Uso |
+O arquivo [`.env.example`](.env.example) já inicia o demo com **entrada V1 e download V1**. O slug identifica o cadastro da integração na OCS. Preencha o bloco da entrada que você usa e deixe vazio o bloco que não usa. Para executar as três abas, preencha os dois blocos.
+
+| O que configurar | Entrada V1 | Entrada V2 |
+| --- | --- | --- |
+| Slug do cadastro na OCS | `OCS_ENTRY_V1_SLUG` | `OCS_ENTRY_V2_SLUG` |
+| Chave do link, fornecida pela OCS | Não usa assinatura | `OCS_ENTRY_V2_SIGNING_KEY` |
+| Versão que a OCS usa para baixar o arquivo | `OCS_ENTRY_V1_DOWNLOAD_VERSION` | `OCS_ENTRY_V2_DOWNLOAD_VERSION` |
+| Token do parceiro, só para download V2 | `OCS_ENTRY_V1_DOWNLOAD_TOKEN` | `OCS_ENTRY_V2_DOWNLOAD_TOKEN` |
+
+O nome do bloco identifica a **entrada**, não o download. Por exemplo, `OCS_ENTRY_V1_DOWNLOAD_VERSION=v2` significa que o link não é assinado e a OCS precisa do token para baixar o arquivo. O download padrão é `v1`. Com download V2, use um token exclusivo de ao menos 32 caracteres por cadastro.
+
+| Opções comuns | Padrão | Uso |
 | --- | --- | --- |
 | `PORT` | `3001` | Porta local do Express. |
-| `OCS_BASE_URL` | `http://localhost:3000` | Origem OCS, sem caminho, credenciais, query ou fragmento. A entrada V2 exige HTTPS em ambos os perfis; a V1 também aceita HTTP. |
-| `OCS_PARTNER_SLUG` | `parceiro-demo` | Slug fornecido pela OCS, até 64 caracteres. |
-| `OCS_CONTRACT_PROFILE` | `authenticated` | Define se a entrada V2 inclui dados opcionais de pré-preenchimento. |
-| `OCS_ENTRY_VERSION` | `v1` | Versão da entrada: `v1` ou `v2`, igual à configuração na OCS. |
-| `OCS_DOWNLOAD_VERSION` | `v1` | Versão do download: `v1` ou `v2`, igual à configuração na OCS. |
-| `OCS_SIGNING_KEY` | vazio | Chave literal de 43 caracteres exportada pela OCS; obrigatória na entrada V2 autenticada. |
-| `OCS_DOWNLOAD_TOKEN` | vazio | Bearer emitido pelo parceiro e cadastrado na OCS; obrigatório no download V2. Use ao menos 32 caracteres de alta entropia. |
-| `OCS_EXTERNAL_REFERENCE` | vazio | Referência opcional da operação, sem dados pessoais. |
+| `OCS_BASE_URL` | `http://localhost:3000` | Origem OCS sem caminho, credenciais, query ou fragmento. Use HTTPS se houver entrada V2. |
+| `DEMO_DEFAULT_EXAMPLE` | vazio | Aba inicial: `v1`, `v2` ou `prefill`. Em branco, abre V1 se configurada, senão V2. Não altera os endpoints nem ativa uma entrada. |
 | `DEMO_ENABLE_SCENARIOS` | `false` | `true` habilita `/homologacao` e exportações que simulam falhas. |
+| `OCS_EXTERNAL_REFERENCE` | vazio | Referência opcional da operação, sem dados pessoais. |
 
-Opcionais aceitam de 1 a 128 caracteres ASCII: primeiro alfanumérico, demais alfanuméricos, hífen ou sublinhado. Vazios são omitidos.
+A referência externa aceita de 1 a 128 caracteres ASCII: primeiro alfanumérico, demais alfanuméricos, hífen ou sublinhado. Se vazia, é omitida.
 
-No cadastro administrativo OCS, configure as versões, a URL do endpoint de download correspondente e a URL de retorno.
+Com **um cadastro**, use os caminhos abaixo. Com dois, confira o [exemplo com dois cadastros](#comparar-sem-reiniciar-dois-cadastros). O terminal mostra os caminhos efetivos ao iniciar o servidor.
 
 | Campo | Valor |
 | --- | --- |
 | Parceiro e integração | Ativos; confirme a ativação com a equipe OCS. |
-| Slug | Mesmo `OCS_PARTNER_SLUG` do `.env`. |
-| Versão da entrada | Mesmo `OCS_ENTRY_VERSION`. |
-| Versão do download | Mesmo `OCS_DOWNLOAD_VERSION`. |
+| Slug | O mesmo do bloco da entrada, com até 64 caracteres. |
+| Versão da entrada | V1 ou V2, conforme o bloco. |
+| Versão do download | O valor de `DOWNLOAD_VERSION` do bloco. |
 | Endpoint fixo, download V1 | `https://SEU-TUNEL.ngrok-free.app/integrations/ocs/v1/files` |
 | Endpoint fixo, download V2 | `https://SEU-TUNEL.ngrok-free.app/integrations/ocs/v2/files` |
 | Retorno fixo | `https://SEU-TUNEL.ngrok-free.app/` |
 
 URLs cadastradas não levam query, fragmento ou credenciais. A OCS acrescenta `item_id` na consulta. O hostname/IP precisa ser alcançável pelo servidor OCS. A implementação atual admite rede local e HTTP em V1; V2 exige HTTPS no sentido autenticado.
 
-**Salvar versões na OCS passa a valer imediatamente.** Mudar o `.env` não muda o cadastro OCS e a prévia do guia não altera as versões salvas. O demo publica somente a rota da versão de download configurada; não oferece fallback público para a outra versão.
+**Salvar versões na OCS passa a valer imediatamente.** Mudar o `.env` não muda o cadastro OCS e a prévia do guia não altera as versões salvas. Cada cadastro publica apenas a rota de download configurada; a falha de autenticação nunca desvia para uma rota pública.
+
+### Comparar sem reiniciar: dois cadastros
+
+Use **dois cadastros com slugs distintos na mesma origem OCS**, um por entrada. Neste exemplo, a entrada V1 usa download protegido e a entrada V2 usa download público. Substitua os marcadores:
+
+```dotenv
+OCS_BASE_URL=https://<origem-da-ocs>
+
+OCS_ENTRY_V1_SLUG=oficina-v1
+OCS_ENTRY_V1_DOWNLOAD_VERSION=v2
+OCS_ENTRY_V1_DOWNLOAD_TOKEN=<token-do-download-da-oficina-v1>
+
+OCS_ENTRY_V2_SLUG=oficina-v2
+OCS_ENTRY_V2_SIGNING_KEY=<chave-da-entrada-v2>
+OCS_ENTRY_V2_DOWNLOAD_VERSION=v1
+```
+
+Cadastre os caminhos abaixo na OCS, sobre a origem pública do demo. O retorno pode ser a raiz para os dois.
+
+| Integração | Entrada | Download | Caminho do endpoint |
+| --- | --- | --- | --- |
+| `oficina-v1` | V1 | V2 | `/integrations/ocs/v2/files` |
+| `oficina-v2` | V2 | V1 | `/integrations/ocs/v1/files/oficina-v2` |
+
+**Ao passar de uma para duas entradas**, confira o endpoint da entrada V2: ele ganha o sufixo `/<slug-da-entrada-v2>`. A entrada V1 mantém o caminho sem sufixo. Se ambos os downloads forem V2, use HTTPS e um token exclusivo em cada bloco.
+
+Arquivos `.env` anteriores continuam funcionando sem mudança, inclusive com V2 principal. Para migrar, substitua o conjunto antigo pelos blocos acima, sem misturar os formatos. Confira os caminhos exibidos no terminal antes de atualizar o cadastro na OCS.
+
+Reinicie após configurar. A troca de abas não altera cadastros nem afeta downloads em andamento. As edições, a seleção e as prévias abertas acompanham a troca de exemplo e a visita à homologação na mesma aba, até recarregar. Nenhum segredo faz parte desse estado.
 
 ## Quatro combinações independentes
 
@@ -83,7 +130,7 @@ Para mudar de combinação, atualize ambas as configurações: cadastro OCS e `.
 
 1. Selecione entrada V2 no cadastro e salve. A OCS gera a chave se ainda não existir.
 2. Exporte a chave na administração e entregue-a por canal seguro ao responsável do parceiro.
-3. Grave o texto exato em `OCS_SIGNING_KEY`, configure `OCS_BASE_URL` com HTTPS e reinicie o demo.
+3. Grave o texto exato em `OCS_ENTRY_V2_SIGNING_KEY`, configure `OCS_BASE_URL` com HTTPS e reinicie o demo.
 
 O servidor autoriza as referências do catálogo antes de emitir o link. A assinatura usa HMAC-SHA-256 com os bytes UTF-8 do texto de 43 caracteres da chave, **sem decodificar Base64url**. A mensagem tem três linhas LF, sem quebra final: `GET`, `/p/<slug>/import` e todos os pares, exceto `sig`, em ordem ASCII pelo nome decodificado. Codifique os nomes e os valores em UTF-8 com percent-encoding, preservando apenas letras ASCII, dígitos e `-._~`; use `%20` para espaços e hexadecimais maiúsculos. A assinatura é hexadecimal minúsculo de 64 caracteres, em `sig`.
 
@@ -97,14 +144,14 @@ Gere um token exclusivo por integração e ambiente, por exemplo:
 node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64url"))'
 ```
 
-Guarde-o em `OCS_DOWNLOAD_TOKEN`, cadastre o mesmo valor junto ao endpoint HTTPS no OCS e reinicie o demo. A OCS envia `Authorization: Bearer <token>` na consulta de servidor para servidor. A validação ocorre antes da busca de referência e compara hashes de tamanho fixo em tempo constante. Ausência, revogação ou token de outra integração retorna `401`; uma exportação sem permissão pode retornar `403` e uma referência não autorizada retorna `404` conforme a política de exportação.
+Guarde-o em `OCS_ENTRY_V1_DOWNLOAD_TOKEN` (ou `OCS_ENTRY_V2_DOWNLOAD_TOKEN` no bloco de entrada V2), cadastre o mesmo valor junto ao endpoint HTTPS no OCS e reinicie o demo. A OCS envia `Authorization: Bearer <token>` na consulta de servidor para servidor. A validação ocorre antes de liberar o arquivo e compara hashes de tamanho fixo em tempo constante. Ausência, revogação ou token de outra integração retorna `401`; uma exportação sem permissão pode retornar `403` e uma referência não autorizada retorna `404` conforme a política de exportação.
 
 A chave HMAC e o token são independentes. Nenhum aparece em HTML, JavaScript do navegador ou logs do demo. O cliente pode baixar as **amostras públicas** em `/samples/:id`, sem receber o token; essa rota não deve ser reaproveitada para exportações privadas em uma aplicação real. O catálogo contém apenas amostras deliberadamente públicas.
 
 ## Jornada de cotação
 
-1. O cliente abre o catálogo e escolhe **Cotar na OCS**, **Cotar todos os arquivos** ou marca várias peças e usa **Cotar peças selecionadas**.
-2. O servidor monta o link de entrada sem chamada prévia à OCS. Nos dois perfis, a entrada V2 agrupa e assina os dados no servidor. O perfil `prefill` inclui os campos opcionais de configuração de cada peça.
+1. O cliente abre o catálogo e escolhe **Cotar na OCS**, **Cotar todas** ou marca várias peças e usa **Cotar selecionadas**.
+2. O servidor monta o link de entrada sem chamada prévia à OCS. A entrada V2 agrupa e assina os dados no servidor. A aba `prefill` inclui os campos opcionais de configuração de cada peça.
 3. O navegador abre `GET /p/:slug/import` na OCS e segue o `302` para o acompanhamento na mesma sessão.
 4. A OCS consulta o endpoint fixo com uma referência por chamada; o parceiro envia os bytes.
 5. Mantenha o acompanhamento aberto durante a importação e confira a configuração de material, espessura e quantidade.
@@ -119,27 +166,38 @@ https://ocslaser.com.br/p/parceiro-demo/import?v=1&item_id=EXP-b7d4b3d8-8893-4b9
 
 Confirme o domínio, o slug e as versões no seu ambiente. `/quote` aceita apenas IDs do catálogo e redireciona somente para a origem OCS configurada.
 
-## Perfil de pré-preenchimento
+## V2 com pré-preenchimento
 
-Para testar pré-preenchimento com download V1, configure HTTPS na origem OCS e use a chave exportada da integração:
+As placas 01 e 02 usam o mesmo DXF com referências próprias: a primeira começa com aço baixo carbono, MSG `#16` e 4 unidades; a segunda, inox 304 fosco, MM `1,50` e 2 unidades. O DWG sugere só quantidade 1. Experimente trocar a primeira espessura para POL `1/4"`, alterar a quantidade e apagar a espessura da segunda placa. A disponibilidade final depende da OCS.
+
+- Ao trocar ou remover o material, uma espessura incompatível é limpa. O valor e o sistema sempre viajam juntos.
+- Quantidade aceita um inteiro de 1 a 2.147.483.647 ou vazio. Campos vazios são omitidos. **Restaurar exemplo** afeta só a peça atual.
+- Selecione apenas a segunda placa: ela ocupará `items[0]`. Inclua a primeira e confira a mudança para `items[1]` sem misturar os atributos.
+- Os cenários de homologação são opcionais e usam amostras fixas, não as edições do catálogo.
+
+Para iniciar diretamente no pré-preenchimento com um cadastro V2 e download V1, configure HTTPS na origem OCS e use a chave exportada da integração:
 
 ```dotenv
-OCS_CONTRACT_PROFILE=prefill
+DEMO_DEFAULT_EXAMPLE=prefill
 OCS_BASE_URL=https://<origem-da-ocs>
-OCS_SIGNING_KEY=<chave-da-integracao>
-OCS_ENTRY_VERSION=v2
-OCS_DOWNLOAD_VERSION=v1
-OCS_PARTNER_SLUG=parceiro-demo
-DEMO_ENABLE_SCENARIOS=true
+OCS_ENTRY_V2_SIGNING_KEY=<chave-da-integracao>
+OCS_ENTRY_V1_SLUG=
+OCS_ENTRY_V2_SLUG=parceiro-demo
+OCS_ENTRY_V2_DOWNLOAD_VERSION=v1
 ```
 
-O token de download fica vazio em V1. Para testar download V2, selecione `OCS_DOWNLOAD_VERSION=v2`, publique o endpoint via HTTPS e configure `OCS_DOWNLOAD_TOKEN` no demo e na OCS, sem alterar a chave de entrada. Se Rails e o demo estiverem na mesma máquina e a OCS puder alcançar o Express em loopback, use `http://127.0.0.1:3001/integrations/ocs/v1/files` como endpoint e `http://localhost:3001/` como retorno. Caso contrário, use endereços alcançáveis pelos respectivos ambientes.
+O token de download fica vazio em V1. Para testar download V2, selecione `OCS_ENTRY_V2_DOWNLOAD_VERSION=v2`, publique o endpoint via HTTPS e configure `OCS_ENTRY_V2_DOWNLOAD_TOKEN` no demo e na OCS, sem alterar a chave de entrada. Se Rails e o demo estiverem na mesma máquina e a OCS puder alcançar o Express em loopback, use `http://127.0.0.1:3001/integrations/ocs/v1/files` como endpoint e `http://localhost:3001/` como retorno. Caso contrário, use endereços alcançáveis pelos respectivos ambientes.
 
 O link envia `v=2` e os campos `item_id`, `material`, `thickness_system`, `thickness_value` e `quantity` por posição, começando em zero. O gerador usa `URLSearchParams`, inclusive para codificar os colchetes, o `#` de MSG e as aspas de POL. A referência externa opcional fica fora dos grupos e também é assinada quando presente.
 
 ```js
 // No servidor do parceiro, usando a mesma implementação do demo.
+import { contextFor, loadConfig } from "./src/config.js"
 import { signEntry } from "./src/signature.js"
+
+const config = contextFor(loadConfig(), "prefill")
+if (!config.available) throw new Error("Configure a entrada V2 para gerar este link.")
+const { slug, signingKey, ocsBaseUrl } = config
 
 const params = new URLSearchParams({
   v: "2",
@@ -151,19 +209,18 @@ const params = new URLSearchParams({
   "items[1][item_id]": "EXP-b7d4b3d8-8893-4b98-b781-9c92df12d491",
   "items[1][quantity]": "2"
 })
-const slug = process.env.OCS_PARTNER_SLUG
 const values = Object.fromEntries([...params].map(([name, value]) => [name, [value]]))
-params.set("sig", signEntry(process.env.OCS_SIGNING_KEY, slug, values))
-const link = new URL(`/p/${slug}/import?${params}`, process.env.OCS_BASE_URL)
+params.set("sig", signEntry(signingKey, slug, values))
+const link = new URL(`/p/${slug}/import?${params}`, ocsBaseUrl)
 ```
 
 Este link cota o mesmo desenho duas vezes: a primeira posição envia uma configuração completa e a segunda envia somente a quantidade. A OCS usa o catálogo ativo para decidir quais campos pode preencher. Antes de homologar, consulte `/parceiros/documentacao-v2` **no ambiente OCS escolhido** para conferir os slugs e as tabelas. Valide nesse ambiente se os pares de material e espessura esperados estão ativos e sem ambiguidade; o demo não consulta estoque nem substitui valores indisponíveis.
 
-Para comparar com a V1, mantenha o perfil `prefill`, altere `OCS_ENTRY_VERSION=v1`, configure a entrada na OCS como V1 e reinicie o demo. O mesmo endpoint de download atende os links novos; os orçamentos que já foram criados não mudam.
+Para comparar com a V1 executável, use [dois cadastros](#comparar-sem-reiniciar-dois-cadastros).
 
 ## Arquivos e contrato de download
 
-O catálogo inclui dois DXF diferentes e um DWG real. Consulte [files/README.md](files/README.md) para geometria, origem e licença. As ilustrações são esquemáticas, não um visualizador CAD. As referências são estáveis entre consultas e reinicializações; nenhuma é consumida ao baixar.
+O catálogo inclui duas exportações do mesmo desenho DXF de uma placa com recorte com referências distintas e um DWG real. Para testar geometrias diferentes, selecione um DXF e o DWG. Consulte [files/README.md](files/README.md) para geometria, origem e licença. Os contornos são ilustrações estáticas dos arquivos, não um visualizador CAD. As referências são estáveis entre consultas e reinicializações; nenhuma é consumida ao baixar.
 
 ```http
 GET /integrations/ocs/v2/files?item_id=EXP-b7d4b3d8-8893-4b98-b781-9c92df12d491
@@ -191,11 +248,11 @@ Defina `DEMO_ENABLE_SCENARIOS=true`, reinicie e abra <http://localhost:3001/homo
 
 ### Pré-preenchimento
 
-Abra **Dados enviados** para inspecionar os parâmetros de um cenário. Use **Executar cenário** e compare a tela da OCS com o resultado abaixo:
+Na aba **V2 com pré-preenchimento**, abra um cenário e confira **Dados enviados**. Use **Executar cenário** e compare a tela da OCS com o resultado abaixo:
 
 | Cenário | O que conferir na OCS |
 | --- | --- |
-| Preenchimento completo (V2) | Aço baixo carbono `#16` (MSG), aço baixo carbono `1/4"` (POL) e inox `2,00` (MM); revise os valores selecionados e altere um deles. |
+| Preenchimento completo (V2) | Aço baixo carbono `#16` (MSG), aço baixo carbono `1/4"` (POL) e inox `1,50` (MM); confira a disponibilidade dessas combinações na OCS, revise os valores selecionados e altere um deles. |
 | Espessura não informada ou indisponível (V2) | Material e quantidade válidos ficam preenchidos. A espessura fica pendente. Para o segundo caso, confirme antes que `#30` não está disponível para o material na OCS. |
 | Material desconhecido (V2) | A quantidade é preenchida; material e espessura ficam pendentes. |
 | Quantidade inválida (V2) | O arquivo entra; material e espessura disponíveis são preenchidos. O cliente informa a quantidade. |
@@ -214,7 +271,7 @@ Abra **Dados enviados** para inspecionar os parâmetros de um cenário. Use **Ex
 | Seleção | Um arquivo pelo catálogo, vários arquivos, repetições e arquivo disponível + indisponível. |
 | Referência externa | Links com e sem a referência externa opcional. |
 | Entrada inválida | Versão divergente, referência inválida, campo desconhecido em V2 e codificação inválida. |
-| Assinatura V2 (ambos os perfis) | Ausente, chave de outra integração e inclusão ou alteração da referência externa após assinar. A cobertura dos campos e posições agrupados é verificada nos testes automatizados. |
+| Assinatura V2 (com ou sem sugestões) | Ausente, chave de outra integração e inclusão ou alteração da referência externa após assinar. A cobertura dos campos e posições agrupados é verificada nos testes automatizados. |
 | Formatos | DXF/DWG específicos pelo catálogo; ambos como octet-stream e checksum correto. |
 | Erros de arquivo | Vazio, HTML, extensão incompatível, gzip, checksum incorreto e redirect. |
 | Indisponibilidade | 404, 401, 403, 503 persistente e timeout de 6 segundos. |
@@ -227,16 +284,16 @@ Complete a homologação no OCS:
 1. Execute as quatro combinações com cadastros e configurações correspondentes.
 2. Confira ausência, token revogado e token de outra integração em uma integração de teste OCS com Bearer divergente; o endpoint responde 401. O cenário de permissão produz 403 mesmo com o token correto.
 3. Desative a integração na OCS e confira 404 na entrada; valide o limite 429 de entradas de acordo com a configuração OCS.
-4. Use **Pausa e retomada**, disponível nos dois perfis. Feche o acompanhamento durante a transferência lenta do segundo arquivo, retorne no mesmo navegador e confira que o primeiro não foi baixado novamente. O cenário **Timeout de leitura** verifica uma falha de leitura e não substitui esse teste.
-5. No erro, confira o retorno fixo para a raiz do parceiro. O demo não espera webhook nem recebe um status de pagamento.
-6. Confira a configuração da peça e, se fizer parte da homologação comercial, conclua carrinho, pedido, pagamento e apuração da comissão na OCS. Esses serviços e suas credenciais pertencem à OCS.
+4. Use **Pausa e retomada**, disponível em todas as abas. Feche o acompanhamento durante a transferência lenta do segundo arquivo, retorne no mesmo navegador e confira que o primeiro não foi baixado novamente. O cenário **Timeout de leitura** verifica uma falha de leitura e não substitui esse teste.
+5. No erro, confira o retorno fixo para a raiz do parceiro. O demo não espera webhook.
+6. Revise a configuração da peça na OCS, altere um valor e confira se a edição é mantida ao retomar.
 7. Compare logs pelos identificadores de correlação; não registre `Authorization`, URLs assinadas ou segredos. Desabilite a gravação da query de entrada em proxies e servidores de acesso.
 
-## Perfil autenticado: rotação e troca de endpoint
+## Rotação de credenciais e troca de endpoint
 
-**Chave de entrada:** combine a troca, rotacione na administração OCS, entregue a nova chave pelo canal seguro, substitua `OCS_SIGNING_KEY` e reinicie. Links antigos passam a falhar; gere novos no catálogo e confira a nova assinatura. O token de download não muda.
+**Chave de entrada:** combine a troca, rotacione na administração OCS, entregue a nova chave pelo canal seguro, substitua `OCS_ENTRY_V2_SIGNING_KEY` e reinicie. Links antigos passam a falhar; gere novos no catálogo e confira a nova assinatura. O token de download não muda.
 
-**Token de download:** em homologação, gere outro token, atualize `OCS_DOWNLOAD_TOKEN` e o token cadastrado na OCS, reinicie e confira 200 com o novo e 401 com o anterior. Este demo aceita um único token por instância: coordene a mudança, pois não há período de sobreposição. A chave HMAC não muda.
+**Token de download:** em homologação, gere outro token, atualize `OCS_ENTRY_V1_DOWNLOAD_TOKEN` ou `OCS_ENTRY_V2_DOWNLOAD_TOKEN` e o token do cadastro correspondente na OCS, reinicie e confira 200 com o novo e 401 com o anterior. Este demo aceita um único token por cadastro: coordene a mudança, pois não há período de sobreposição. A chave HMAC não muda.
 
 **Endpoint:** qualquer troca na OCS exige informar novamente a credencial autorizada para usar V2 no novo destino, inclusive após trocar para V1 ou voltar ao endpoint anterior. Com V2 selecionada, salve endpoint HTTPS e token juntos; uma falha deve preservar os valores salvos. Trocar o endpoint na OCS não revoga um token no parceiro. Para simular dois destinos, execute uma segunda instância/porta com token distinto e outro túnel. Aplique e verifique a rotação no cadastro, não apenas na prévia do guia.
 
@@ -253,7 +310,9 @@ Os testes usam Node e HTTP local, sem OCS, ngrok, banco ou credenciais reais. Co
 - [src/catalog.js](src/catalog.js): referências e arquivos autorizados; nunca transforme o ID diretamente em caminho no disco.
 - [src/app.js](src/app.js): seleção, downloads e validação de Bearer.
 - [src/scenarios.js](src/scenarios.js): casos de homologação e links adulterados intencionalmente.
-- [src/page.js](src/page.js) e [public/styles.css](public/styles.css): catálogo e homologação, sem JavaScript no navegador.
+- [src/page.js](src/page.js) e [public/styles.css](public/styles.css): catálogo e homologação.
+- [public/quotation.js](public/quotation.js): regras de seleção e parâmetros públicos, compartilhadas pela prévia e pelo servidor.
+- [public/catalog.js](public/catalog.js): edição, prévia e cópia no navegador, sem dependências externas ou acesso às credenciais.
 
 Em produção, substitua o catálogo pela autorização real por exportação, use referências aleatórias imprevisíveis e mantenha os segredos em armazenamento apropriado. Não publique a rota de amostras para arquivos privados e mantenha cenários de falha desabilitados.
 

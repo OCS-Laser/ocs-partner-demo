@@ -4,9 +4,10 @@ import { createHash, createHmac } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { test } from "node:test"
+import { parseEnv } from "node:util"
 import { createApp } from "../src/app.js"
 import { items } from "../src/catalog.js"
-import { loadConfig, quotationUrl } from "../src/config.js"
+import { contextFor, loadConfig, quotationUrl } from "../src/config.js"
 import { signatureMessage, signEntry } from "../src/signature.js"
 
 export const key = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
@@ -23,6 +24,62 @@ async function withServer(config, run) {
   try { await run(`http://127.0.0.1:${server.address().port}`, events) }
   finally { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)) }
 }
+
+test("o .env.example inicia apenas a entrada V1, sem credenciais", async () => {
+  const env = parseEnv(await readFile(new URL("../.env.example", import.meta.url), "utf8"))
+  const config = loadConfig(env)
+  assert.equal(config.context, "v1")
+  assert.equal(config.slug, "parceiro-demo")
+  assert.equal(config.downloadPath, "/integrations/ocs/v1/files")
+  assert.equal(contextFor(config, "prefill").available, false)
+  assert.equal(config.scenariosEnabled, false)
+})
+
+const entryV2 = {
+  OCS_BASE_URL: "https://ocs.example", OCS_ENTRY_V2_SLUG: "oficina-v2", OCS_ENTRY_V2_SIGNING_KEY: key
+}
+
+test("uma única entrada V2 oferece as duas abas e mantém o endpoint sem sufixo", () => {
+  const config = loadConfig({ ...entryV2, DEMO_DEFAULT_EXAMPLE: "prefill" })
+  assert.equal(contextFor(config, "v1").available, false)
+  assert.equal(config.downloadPath, "/integrations/ocs/v1/files")
+  for (const example of ["v2", "prefill"]) {
+    const url = new URL(quotationUrl(contextFor(config, example), [items[0]]))
+    assert.equal(url.pathname, "/p/oficina-v2/import")
+    assert.ok(url.searchParams.has("sig"))
+    assert.equal(url.searchParams.has("items[0][quantity]"), example === "prefill")
+  }
+})
+
+test("a aba inicial não troca os endpoints nem as credenciais das entradas", async () => {
+  const env = { ...entryV2, OCS_ENTRY_V1_SLUG: "oficina-v1",
+    OCS_ENTRY_V1_DOWNLOAD_VERSION: "v2", OCS_ENTRY_V1_DOWNLOAD_TOKEN: token }
+  for (const example of ["v1", "v2", "prefill"]) {
+    const config = loadConfig({ ...env, DEMO_DEFAULT_EXAMPLE: example })
+    assert.equal(contextFor(config).context, example)
+    assert.equal(contextFor(config, "v1").downloadPath, "/integrations/ocs/v2/files")
+    assert.equal(contextFor(config, "v2").downloadPath, "/integrations/ocs/v1/files/oficina-v2")
+    await withServer(config, async (origin) => {
+      const page = await (await fetch(origin)).text()
+      assert.ok(page.includes(`href="/?context=${example}" aria-current="page"`))
+      const response = await fetch(origin + "/quote?item_id=" + items[0].id, { redirect: "manual" })
+      const url = new URL(response.headers.get("location"))
+      assert.equal(url.pathname, example === "v1" ? "/p/oficina-v1/import" : "/p/oficina-v2/import")
+      assert.equal(url.searchParams.has("sig"), example !== "v1")
+      assert.equal(url.searchParams.has("items[0][quantity]"), example === "prefill")
+    })
+  }
+})
+
+test("erros de configuração identificam a entrada e não expõem credenciais", () => {
+  assert.throws(() => loadConfig({ ...entryV2, OCS_ENTRY_V2_SIGNING_KEY: "" }), /OCS_ENTRY_V2_SIGNING_KEY/)
+  assert.throws(() => loadConfig({ ...entryV2, OCS_ENTRY_V2_DOWNLOAD_VERSION: "v2" }), /OCS_ENTRY_V2_DOWNLOAD_TOKEN/)
+  assert.throws(() => loadConfig({ ...entryV2, OCS_ENTRY_V1_DOWNLOAD_TOKEN: token }), /OCS_ENTRY_V1_SLUG/)
+  assert.throws(() => loadConfig({ ...entryV2, OCS_ENTRY_VERSION: "v2" }), /Não misture/)
+  assert.throws(() => loadConfig({ OCS_ENTRY_V1_SLUG: "", OCS_ENTRY_V2_SLUG: "" }), /SLUG/)
+  assert.throws(() => loadConfig({ ...entryV2, DEMO_DEFAULT_EXAMPLE: "v1" }), /DEMO_DEFAULT_EXAMPLE/)
+  assert.throws(() => loadConfig({ ...entryV2, DEMO_DEFAULT_EXAMPLE: "authenticated" }), /DEMO_DEFAULT_EXAMPLE/)
+})
 
 test("HMAC reproduz o vetor OCS, com campos por posição e sem LF final", () => {
   const values = {
@@ -118,6 +175,8 @@ for (const { profile, entry: entryVersion, download: downloadVersion } of modes)
         }
         const download = await fetch(path, { headers: downloadVersion === "v2" ? { Authorization: `Bearer ${token}` } : {} })
         assert.equal(download.status, 200)
+        const disposition = download.headers.get("content-disposition")
+        assert.ok([`attachment; filename=${item.filename}`, `attachment; filename="${item.filename}"`].includes(disposition))
         assert.equal(download.headers.get("content-type"), item.contentType)
         assert.equal(download.headers.get("content-encoding"), null)
         const bytes = Buffer.from(await download.arrayBuffer())
@@ -185,4 +244,154 @@ test("V1 do perfil prefill mantém query plana e a ordem das ocorrências", () =
   const selected = [items[1], items[0], items[1]]
   const params = new URL(quotationUrl(config, selected)).searchParams
   assert.deepEqual([...params], [["v", "1"], ...selected.map(({ id }) => ["item_id", id])])
+})
+
+const dual = { ...entryV2, OCS_ENTRY_V1_SLUG: "oficina-v1" }
+const secondToken = "token-do-segundo-cadastro-exclusivo-de-teste"
+
+async function quote(origin, context, action, fields = {}, ids = []) {
+  const query = new URLSearchParams({ context, action, ...fields })
+  for (const id of ids) query.append("item_id", id)
+  const response = await fetch(`${origin}/quote?${query}`, { redirect: "manual" })
+  assert.equal(response.status, 302)
+  return new URL(response.headers.get("location"))
+}
+
+test("cadastro ausente permite estudar o exemplo, não executar com outro slug", async () => {
+  for (const entry of ["v1", "v2"]) {
+    await withServer(loadConfig({ ...settings, OCS_ENTRY_VERSION: entry }), async (origin) => {
+      const contexts = entry === "v1" ? ["v2", "prefill"] : ["v1"]
+      for (const context of contexts) {
+        const html = await (await fetch(`${origin}/?context=${context}`)).text()
+        assert.match(html, /configure um cadastro com entrada/)
+        assert.match(html, /data-preview="selected"/)
+        assert.equal((html.match(/data-quote="[^"]+" disabled/g) || []).length, 5)
+        const response = await fetch(`${origin}/quote?context=${context}&action=all`, { redirect: "manual" })
+        assert.equal(response.status, 400)
+        assert.equal(response.headers.get("location"), null)
+      }
+    })
+  }
+})
+
+test("a mesma instância atende os três exemplos em paralelo, sem misturar destinos nem campos", async () => {
+  const config = loadConfig({ ...dual, OCS_EXTERNAL_REFERENCE: "teste-123" })
+  await withServer(config, async (origin) => {
+    const ids = [items[1].id, items[0].id, items[1].id]
+    const [v1, v2, prefill] = await Promise.all([
+      quote(origin, "v1", "selected", {}, ids),
+      quote(origin, "v2", "selected", {}, ids),
+      quote(origin, "prefill", "selected", { quantity_1: "6" }, ids)
+    ])
+    assert.equal(v1.pathname, "/p/oficina-v1/import")
+    assert.deepEqual(v1.searchParams.getAll("item_id"), ids)
+    assert.equal(v1.searchParams.has("sig"), false)
+    for (const url of [v2, prefill]) {
+      assert.equal(url.pathname, "/p/oficina-v2/import")
+      assert.equal(url.searchParams.get("external_reference"), "teste-123")
+      assert.deepEqual(ids.map((_, i) => url.searchParams.get(`items[${i}][item_id]`)), ids)
+      const values = Object.fromEntries([...url.searchParams].map(([name, value]) => [name, [value]]))
+      assert.equal(url.searchParams.get("sig"), signEntry(key, config.secondary.slug, values))
+    }
+    assert.equal(v2.searchParams.has("items[0][quantity]"), false)
+    assert.equal(prefill.searchParams.get("items[0][quantity]"), "6")
+    assert.equal(prefill.searchParams.has("items[1][quantity]"), false)
+    assert.equal(prefill.searchParams.get("items[2][quantity]"), "6")
+  })
+})
+
+test("cada ação usa as edições da peça incluída; omissões não reintroduzem o exemplo", async () => {
+  await withServer(loadConfig(dual), async (origin) => {
+    const ids = [items[1].id]
+    const fields = {
+      material_0: items[0].prefill.material, thickness_0: "POL", quantity_0: "7",
+      material_1: items[1].prefill.material, thickness_1: "", quantity_1: "6",
+      material_2: "", quantity_2: ""
+    }
+    const [single, selected, all] = await Promise.all(["0", "selected", "all"].map(async (action) =>
+      (await quote(origin, "prefill", action, fields, ids)).searchParams))
+    assert.equal(single.get("items[0][item_id]"), items[0].id)
+    assert.equal(single.get("items[0][quantity]"), "7")
+    assert.equal(single.get("items[0][thickness_value]"), '1/4"')
+    assert.equal(single.has("items[1][item_id]"), false)
+    assert.equal(selected.get("items[0][item_id]"), items[1].id)
+    assert.equal(selected.get("items[0][material]"), fields.material_1)
+    assert.equal(selected.get("items[0][quantity]"), "6")
+    assert.equal(selected.has("items[0][thickness_value]"), false)
+    assert.equal(selected.has("items[0][thickness_system]"), false)
+    assert.equal(all.get("items[0][thickness_system]"), "POL")
+    assert.equal(all.get("items[1][quantity]"), "6")
+    assert.equal(all.get("items[2][item_id]"), items[2].id)
+    assert.equal(all.has("items[2][quantity]"), false)
+    const blank = await quote(origin, "prefill", "1", { quantity_0: "-1", quantity_1: "", material_1: "" })
+    assert.deepEqual([...blank.searchParams.keys()], ["v", "items[0][item_id]", "sig"])
+    assert.equal(items[1].prefill.quantity, 2)
+  })
+})
+
+test("o servidor não assina contexto, posição, campo ou atributo arbitrário", async () => {
+  await withServer(loadConfig(dual), async (origin) => {
+    const invalid = [
+      "context=outro&action=all", "context=v1&action=0&quantity_0=9", "context=v2&action=1&material_1=inox",
+      "context=prefill&action=selected", "context=prefill&action=3", "context=v2&context=v1&action=all",
+      ...["slug=outro", "origin=https://example.org", "sig=dado", "external_reference=meu-id", "token=a",
+        "item_id=nao-autorizado", "quantity_3=10", "quantity_0=3&quantity_0=4", "material_0=aco",
+        "thickness_0=MSG", `material_0=${items[0].prefill.material}&thickness_0=MM`,
+        "items[0][quantity]=1", "quantity_0=0", "quantity_0=-1", "quantity_0=1.5", "quantity_0=2147483648"
+      ].map((field) => "context=prefill&action=all&" + field)
+    ]
+    for (const query of invalid) {
+      const response = await fetch(origin + "/quote?" + query, { redirect: "manual" })
+      assert.equal(response.status, 400, query)
+      assert.equal(response.headers.get("location"), null)
+    }
+  })
+})
+
+test("dois downloads V2 expõem caminhos distintos e não aceitam token cruzado", async () => {
+  const env = {
+    ...dual, OCS_ENTRY_V1_DOWNLOAD_VERSION: "v2", OCS_ENTRY_V1_DOWNLOAD_TOKEN: token,
+    OCS_ENTRY_V2_DOWNLOAD_VERSION: "v2", OCS_ENTRY_V2_DOWNLOAD_TOKEN: secondToken
+  }
+  for (const override of [
+    { OCS_ENTRY_V2_SLUG: "" }, { OCS_ENTRY_V2_SLUG: dual.OCS_ENTRY_V1_SLUG },
+    { OCS_ENTRY_V2_DOWNLOAD_TOKEN: token }, { OCS_ENTRY_V2_DOWNLOAD_TOKEN: "" },
+    { OCS_ENTRY_V2_SIGNING_KEY: "" }, { OCS_BASE_URL: "http://localhost:3000" }
+  ]) assert.throws(() => loadConfig({ ...env, ...override }))
+  const config = loadConfig(env)
+  assert.equal(config.downloadPath, "/integrations/ocs/v2/files")
+  assert.equal(config.secondary.downloadPath, config.downloadPath + "/oficina-v2")
+  await withServer(config, async (origin, events) => {
+    for (const [registration, otherToken] of [[config, secondToken], [config.secondary, token]]) {
+      const url = origin + registration.downloadPath + "?item_id=" + items[0].id
+      for (const credential of [registration.downloadToken, otherToken, ""]) {
+        const response = await fetch(url, { headers: credential ? { Authorization: `Bearer ${credential}` } : {} })
+        assert.equal(response.status, credential === registration.downloadToken ? 200 : 401)
+        await response.arrayBuffer()
+      }
+    }
+    for (const path of ["/?context=prefill", "/catalog.js", "/quotation.js"]) {
+      const response = await fetch(origin + path)
+      assert.equal(response.status, 200)
+      assert.match(response.headers.get("content-security-policy"), /script-src 'self';/)
+      const output = await response.text()
+      for (const secret of [key, token, secondToken]) assert.ok(!(output + events.join()).includes(secret))
+      assert.doesNotMatch(output, /sig=|<script>(?!<\/script>)/)
+    }
+  })
+})
+
+test("o formato anterior mantém a entrada V2 principal e o download V2 na outra entrada", async () => {
+  const config = loadConfig({ ...settings, OCS_ENTRY_VERSION: "v2", OCS_SECONDARY_SLUG: "oficina-v1",
+    OCS_SECONDARY_DOWNLOAD_VERSION: "v2", OCS_SECONDARY_DOWNLOAD_TOKEN: secondToken })
+  await withServer(config, async (origin) => {
+    const request = (registration, headers) => fetch(origin + registration.downloadPath + "?item_id=" + items[0].id, { headers })
+    assert.equal((await request(config)).status, 200)
+    assert.equal((await request(config.secondary)).status, 401)
+    assert.equal((await request(config.secondary, { Authorization: "Bearer " + secondToken })).status, 200)
+    assert.equal((await quote(origin, "v1", "all")).pathname, "/p/oficina-v1/import")
+    const html = await (await fetch(origin + "/?context=v1")).text()
+    assert.match(html, /documentacao-v2#download-v2/)
+    assert.match(html, /documentacao#referencia/)
+  })
 })

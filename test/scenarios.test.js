@@ -103,7 +103,8 @@ test("o perfil prefill demonstra campos pendentes e arquivos omitidos com dados 
   }
   const full = queryFor("prefill-full")
   assert.deepEqual([0, 1, 2].map((i) => full.get(`items[${i}][thickness_system]`)), ["MSG", "POL", "MM"])
-  assert.deepEqual([0, 1, 2].map((i) => full.get(`items[${i}][thickness_value]`)), ["#16", '1/4"', "2,00"])
+  assert.deepEqual([0, 1, 2].map((i) => full.get(`items[${i}][thickness_value]`)), ["#16", '1/4"', "1,50"])
+  assert.deepEqual([0, 1, 2].map((i) => full.get(`items[${i}][quantity]`)), ["4", "2", "2"])
   assert.equal(full.get("items[0][item_id]"), full.get("items[1][item_id]"))
   const identical = queryFor("prefill-identical")
   for (const field of ["item_id", "material", "thickness_system", "thickness_value", "quantity"]) {
@@ -157,7 +158,7 @@ test("a página prefill mostra os dados enviados e o download lento começa com 
   const origin = `http://127.0.0.1:${server.address().port}`
   try {
     const html = await (await fetch(`${origin}/homologacao`)).text()
-    assert.match(html, /Perfil de pré-preenchimento/)
+    assert.match(html, /V2 com pré-preenchimento · Exemplos fixos/)
     assert.match(html, /Dados enviados/)
     assert.match(html, /items\[0\]\[thickness_value\]: #16/)
     assert.match(html, /data-scenario="resume"/)
@@ -175,6 +176,35 @@ test("a página prefill mostra os dados enviados e o download lento começa com 
     assert.ok(value.length < expected.length)
     assert.deepEqual(Buffer.from(value), expected.subarray(0, value.length))
     await reader.cancel()
+  } finally {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test("homologação usa o contexto solicitado e amostras fixas, sem publicar assinaturas na prévia", async () => {
+  const config = loadConfig({
+    OCS_BASE_URL: "https://ocs.example", OCS_ENTRY_V1_SLUG: "cadastro-v1",
+    OCS_ENTRY_V2_SIGNING_KEY: key, OCS_ENTRY_V2_SLUG: "cadastro-v2",
+    DEMO_ENABLE_SCENARIOS: "true"
+  })
+  const server = createServer(createApp({ config }))
+  server.listen(0, "127.0.0.1")
+  await once(server, "listening")
+  const origin = `http://127.0.0.1:${server.address().port}`
+  try {
+    const edited = await fetch(origin + "/quote?context=prefill&action=0&quantity_0=37", { redirect: "manual" })
+    assert.equal(edited.status, 302)
+    for (const context of ["prefill", "v2", "v1"]) {
+      const html = await (await fetch(origin + "/homologacao?context=" + context)).text()
+      assert.doesNotMatch(html, /Perfil autenticado/)
+      assert.equal(html.includes('data-scenario="prefill-full"'), context === "prefill")
+      assert.equal(html.includes('data-scenario="missing-signature"'), context !== "v1")
+      assert.ok(html.includes(`/p/${context === "v1" ? config.slug : config.secondary.slug}/import?`))
+      assert.doesNotMatch(html, /quantity\]: 37|sig: [0-9a-f]+|cupom|comiss[ãa]o/i)
+      if (context === "prefill") assert.match(html, /items\[0\]\[quantity\]: 4/)
+    }
+    assert.equal((await fetch(origin + "/homologacao?context=outro")).status, 400)
   } finally {
     server.closeAllConnections()
     await new Promise((resolve) => server.close(resolve))

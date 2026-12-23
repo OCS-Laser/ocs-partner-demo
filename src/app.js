@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url"
 import { items } from "./catalog.js"
 import { renderPage, renderScenarios } from "./page.js"
 import { fileScenarios } from "./scenarios.js"
-import { quotationUrl } from "./config.js"
+import { contextFor, quotationUrl, usesPrefill } from "./config.js"
+import { selectedItems, SelectionError } from "../public/quotation.js"
 
 const tokenMatches = (received, expected) => timingSafeEqual(
   createHash("sha256").update(received).digest(), createHash("sha256").update(expected).digest())
@@ -33,6 +34,31 @@ function sendSlowSample(bytes, sample, res) {
   sendPart()
 }
 
+function quoteItems(query, config) {
+  const ids = query.getAll("item_id")
+  // Compatibilidade com o formulário anterior, que só enviava referências.
+  if (!query.has("action") && !query.has("context")) {
+    if (!ids.length) throw new SelectionError("Selecione arquivos disponíveis no catálogo.")
+    return ids.map((id) => {
+      const item = items.find((entry) => entry.id === id)
+      if (!item) throw new SelectionError("Selecione arquivos disponíveis no catálogo.")
+      return item
+    })
+  }
+  const allowed = new Set(["action", "context", "item_id"])
+  if (usesPrefill(config)) {
+    items.forEach((_, index) => {
+      for (const field of ["material", "thickness", "quantity"]) allowed.add(field + "_" + index)
+    })
+  }
+  for (const field of query.keys()) {
+    if (!allowed.has(field) || (field !== "item_id" && query.getAll(field).length !== 1)) {
+      throw new SelectionError("Confira os campos da cotação.")
+    }
+  }
+  return selectedItems(items, query.get("action"), ids, query, usesPrefill(config))
+}
+
 export function createApp({ config, logger = console }) {
   const app = express()
   const attempts = new Map()
@@ -44,27 +70,39 @@ export function createApp({ config, logger = console }) {
       "Cache-Control": "no-store",
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": `default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self' ${config.ocsBaseUrl}; frame-ancestors 'none'`
+      "Content-Security-Policy": `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self' ${config.ocsBaseUrl}; frame-ancestors 'none'`
     })
     next()
   })
 
-  app.get("/", (_req, res) => res.type("html").send(renderPage(config, items)))
-  app.get("/homologacao", (_req, res) => config.scenariosEnabled
-    ? res.type("html").send(renderScenarios(config, items)) : res.sendStatus(404))
-  app.get("/quote", (req, res) => {
-    const ids = typeof req.query.item_id === "string" ? [req.query.item_id] : req.query.item_id
-    if (!Array.isArray(ids) || !ids.length || ids.some((id) => !items.some((item) => item.id === id))) {
-      return res.status(400).type("text").send("Selecione arquivos disponíveis no catálogo.")
+  function page(render) {
+    return (req, res) => {
+      const current = contextFor(config, req.query.context)
+      if (!current) return res.status(400).type("text").send("Exemplo desconhecido.")
+      res.type("html").send(render(current, items))
     }
-    // Resolve only catalog items before generating the link, regardless of the profile.
-    res.redirect(302, quotationUrl(config, ids.map((id) => items.find((item) => item.id === id))))
+  }
+  app.get("/", page(renderPage))
+  if (config.scenariosEnabled) app.get("/homologacao", page(renderScenarios))
+  app.get("/quote", (req, res, next) => {
+    const current = contextFor(config, req.query.context)
+    if (!current?.available) return res.status(400).type("text").send("Exemplo não configurado.")
+    try {
+      const query = new URL(req.originalUrl, "http://localhost").searchParams
+      const selection = quoteItems(query, current)
+      res.redirect(302, quotationUrl(current, selection))
+    } catch (error) {
+      if (error instanceof SelectionError) return res.status(400).type("text").send(error.message)
+      next(error)
+    }
   })
-  app.get("/styles.css", (_req, res, next) => {
-    res.sendFile(fileURLToPath(new URL("../public/styles.css", import.meta.url)), (error) => {
-      if (error) next(error)
+  for (const file of ["styles.css", "catalog.js", "quotation.js"]) {
+    app.get("/" + file, (_req, res, next) => {
+      res.sendFile(fileURLToPath(new URL("../public/" + file, import.meta.url)), (error) => {
+        if (error) next(error)
+      })
     })
-  })
+  }
 
   const sendItem = (item, res, next) => {
     res.type(item.contentType)
@@ -80,7 +118,7 @@ export function createApp({ config, logger = console }) {
     sendItem(item, res, next)
   })
 
-  app.get(config.downloadPath, async (req, res, next) => {
+  const download = (registration) => async (req, res, next) => {
     const itemId = req.query.item_id
     const item = typeof itemId === "string" && items.find((entry) => entry.id === itemId)
     const scenario = config.scenariosEnabled && typeof itemId === "string" &&
@@ -90,9 +128,9 @@ export function createApp({ config, logger = console }) {
       handoff_id: req.get("X-OCS-Handoff-Id")?.slice(0, 128),
       request_id: req.get("X-OCS-Request-Id")?.slice(0, 128)
     })))
-    if (config.downloadVersion === "v2") {
+    if (registration.downloadVersion === "v2") {
       const match = /^Bearer ([A-Za-z0-9\-._~+/]+=*)$/i.exec(req.get("Authorization") || "")
-      if (!match || !tokenMatches(match[1], config.downloadToken)) {
+      if (!match || !tokenMatches(match[1], registration.downloadToken)) {
         res.set("WWW-Authenticate", 'Bearer realm="ocs-files"')
         return res.status(401).type("text").send("Credencial inválida.")
       }
@@ -104,7 +142,7 @@ export function createApp({ config, logger = console }) {
       if (["unauthorized", "forbidden"].includes(code)) return res.sendStatus(code === "unauthorized" ? 401 : 403)
       if (code.startsWith("retry-")) {
         const correlation = req.get("X-OCS-Handoff-Id") || "manual"
-        const attemptKey = `${correlation}:${code}`
+        const attemptKey = `${registration.slug}:${correlation}:${code}`
         if (!attempts.has(attemptKey)) {
           if (attempts.size >= 1000) attempts.delete(attempts.keys().next().value)
           attempts.set(attemptKey, true)
@@ -133,7 +171,9 @@ export function createApp({ config, logger = console }) {
       }
       res.send(bytes)
     } catch (error) { next(error) }
-  })
+  }
+  app.get(config.downloadPath, download(config))
+  if (config.secondary) app.get(config.secondary.downloadPath, download(config.secondary))
 
   app.use((_req, res) => res.status(404).type("text").send("Página não encontrada."))
   app.use((error, _req, res, next) => {

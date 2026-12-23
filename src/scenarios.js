@@ -30,7 +30,7 @@ export const entryScenarios = [
   ["multiple", "Vários arquivos", "Todos os arquivos selecionados chegam à cotação."],
   ["duplicate", "Referências repetidas", "A OCS importa cada ocorrência como um item, mesmo quando a referência é igual."],
   ["external-reference", "Referência externa", "Envia CALCULO-789 para suporte."],
-  ["partial", "Arquivo disponível e indisponível", "Acompanhe a falha no segundo arquivo e o retorno ao parceiro."],
+  ["partial", "Arquivo disponível e indisponível", "A OCS lista o arquivo ausente e oferece seguir com a cotação parcial ou voltar ao parceiro."],
   ["wrong-version", "Versão divergente", "400 na entrada; não deve criar importação."],
   ["invalid-reference", "Referência inválida", "A posição inválida é omitida da cotação."],
   ["unknown-field", "Campo desconhecido", "Entrada V2 rejeita com 400."],
@@ -44,7 +44,6 @@ export const entryScenarios = [
 const v2Only = ["missing-signature", "tampered-option", "added-option", "foreign-signature", "unknown-field"]
 const prefillExpected = {
   duplicate: "A OCS abre a cotação com três itens na ordem enviada, incluindo o primeiro arquivo duas vezes.",
-  partial: "A OCS lista o arquivo ausente e oferece seguir com a cotação parcial ou voltar ao parceiro.",
   "invalid-reference": "A OCS identifica a segunda posição como inválida e oferece seguir só com o primeiro arquivo."
 }
 
@@ -83,13 +82,13 @@ const resumeScenario = {
 }
 
 export function scenariosFor(config) {
-  const prefillProfile = config.contractProfile === "prefill"
+  const prefillProfile = usesPrefill(config)
   const entry = entryScenarios.filter(({ key }) => config.entryVersion === "v2" || !v2Only.includes(key))
   return {
     entry: [...entry.map((scenario) => prefillProfile
       ? { ...scenario, expected: prefillExpected[scenario.key] ?? scenario.expected }
       : scenario), resumeScenario],
-    prefill: usesPrefill(config) ? prefillScenarios : [],
+    prefill: prefillProfile ? prefillScenarios : [],
     files: fileScenarios.filter(({ key }) => key !== "slow-dxf" &&
       (!prefillProfile || config.downloadVersion === "v2" || !["unauthorized", "forbidden"].includes(key)))
   }
@@ -101,7 +100,7 @@ export function scenarioUrl(config, key, items) {
   if (file) return quotationUrl(config, [file])
   const groups = scenariosFor(config)
   const scenario = [...groups.prefill, ...groups.entry].find((scenario) => scenario.key === key)
-  if (!scenario) throw new Error("Cenário inexistente para este perfil.")
+  if (!scenario) throw new Error("Cenário inexistente para este exemplo.")
   let selected = scenario.select?.(items) ?? [first]
   if (key === "multiple") selected = items
   if (key === "duplicate") selected = [first, second, first]

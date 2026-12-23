@@ -33,7 +33,12 @@ test("a página oferece o mesmo arquivo no botão OCS e no download", async () =
   assert.equal(response.status, 200)
   const html = await response.text()
   const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map((match) => match[1].replaceAll("&amp;", "&"))
-  const button = new URL(hrefs.find((href) => href.startsWith(config.ocsBaseUrl) && href.includes("/import?")))
+  assert.match(html, /<form method="get" action="\/quote"/)
+  assert.match(html, /name="action" value="0"/)
+  const redirect = await fetch(origin + "/quote?context=v1&action=0", { redirect: "manual" })
+  assert.equal(redirect.status, 302)
+  const button = new URL(redirect.headers.get("location"))
+  assert.equal(button.origin, config.ocsBaseUrl)
   assert.equal(button.pathname, "/p/oficina-demo/import")
   assert.equal(button.searchParams.get("v"), "1")
   assert.deepEqual(button.searchParams.getAll("item_id"), [item.id])
@@ -53,13 +58,22 @@ test("download público responde com os bytes DXF e headers corretos, repetidame
     const response = await fetch(origin + downloadPath, { redirect: "manual" })
     assert.equal(response.status, 200)
     assert.equal(response.headers.get("content-type"), "application/dxf")
-    assert.match(response.headers.get("content-disposition"), /^attachment; filename=(?:"placa-quadrada\.dxf"|placa-quadrada\.dxf)$/)
+    assert.match(response.headers.get("content-disposition"), /^attachment; filename=(?:"01-placa-com-recorte\.dxf"|01-placa-com-recorte\.dxf)$/)
     assert.equal(response.headers.get("content-encoding"), null)
     assert.equal(Number(response.headers.get("content-length")), expected.length)
     assert.equal(response.headers.get("location"), null)
     assert.equal(response.headers.get("set-cookie"), null)
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), expected)
   }
+})
+
+test("a segunda exportação entrega a mesma placa com recorte com referência e nome próprios", async () => {
+  const second = items[1]
+  assert.notEqual(second.id, item.id)
+  const response = await fetch(`${origin}${config.downloadPath}?item_id=${second.id}`)
+  assert.equal(response.status, 200)
+  assert.match(response.headers.get("content-disposition"), /filename="?02-placa-com-recorte\.dxf"?$/)
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), await readFile(item.path))
 })
 
 test("headers de compressão, range ou cache não alteram a entrega integral", async () => {
@@ -86,7 +100,7 @@ test("referência desconhecida, ausente, repetida ou usada como caminho retorna 
 })
 
 test("arquivos internos e o diretório de desenhos não são publicados como estáticos", async () => {
-  for (const path of ["/.env", "/src/config.js", "/files/placa-quadrada.dxf", "/package.json"]) {
+  for (const path of ["/.env", "/src/config.js", "/files/placa-com-recorte.dxf", "/package.json"]) {
     const response = await fetch(origin + path)
     assert.equal(response.status, 404)
     await response.text()
@@ -107,7 +121,7 @@ test("link aceita várias referências repetindo item_id e inclui a referência 
   const customConfig = loadConfig({
     OCS_BASE_URL: "https://ocs.example/", OCS_EXTERNAL_REFERENCE: "CALCULO-789"
   })
-  const secondItem = { id: "EXP-44a78dd2-6792-48e3-950f-742b8f74815f" }
+  const secondItem = items[1]
   const url = new URL(quotationUrl(customConfig, [item, secondItem]))
   assert.deepEqual(url.searchParams.getAll("item_id"), [item.id, secondItem.id])
   assert.deepEqual([...url.searchParams.keys()], ["v", "item_id", "item_id", "external_reference"])
@@ -125,4 +139,20 @@ test("configuração rejeita porta, slug, URL e referências opcionais inválido
     { OCS_EXTERNAL_REFERENCE: "-CALCULO" }
   ]) assert.throws(() => loadConfig(env), Error, JSON.stringify(env))
   assert.equal(loadConfig({}).ocsBaseUrl, "http://localhost:3000")
+})
+
+test("o README e o catálogo documentam a integração até a configuração das peças", async () => {
+  const readme = await readFile(new URL("../README.md", import.meta.url), "utf8")
+  assert.match(readme, /^## Executar$/m)
+  assert.match(readme, /^## Roteiro de homologação$/m)
+  assert.doesNotMatch(readme, /cupom|cupons|coupon_code|comiss[ãa]o/i)
+  for (const context of ["v1", "v2", "prefill"]) {
+    const html = await (await fetch(origin + "/?context=" + context)).text()
+    assert.doesNotMatch(html, /cupom|cupons|coupon_code|comiss[ãa]o|homologacao/i)
+    assert.equal(html.includes('data-field="material"'), context === "prefill")
+    assert.equal(html.includes('data-field="quantity"'), context === "prefill")
+    assert.match(html, /data-preview="all"/)
+    assert.match(html, /data-preview="selected"/)
+    assert.match(html, /data-preview="0"/)
+  }
 })
